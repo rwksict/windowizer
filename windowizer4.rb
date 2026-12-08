@@ -13,6 +13,9 @@ Usage :         select faces, set preferences,
 Date :          2008-10-24
 Type :		tool
 History:
+	4.004 (2026/12/08)	- runs on SketchUp 2024+ (Ruby 3.2): removed Fixnum checks
+								- fixed faces skipped when several were selected
+								- failed runs now undo cleanly
 	4.003 (2009/05/12)	- fixed units bug for "Max Wall Thickness"
 	4.002 (2008/10/24)	- assorted fixes
 	4.001 (2008/06/23)	- added full 3D frames
@@ -98,11 +101,7 @@ class Windowizer4
 
 	@@frontonly = "No"
 
-begin
-	@@styles = {} unless @@styles
-rescue
-	@@styles = {}
-end
+	@@styles = {} unless defined?(@@styles)
 
 	attr_accessor :mullwidth, :mullheight, :glassthickness, :framethickness, :framematerial, :glassmaterial, :values
 
@@ -148,7 +147,7 @@ end
 		@glassthickness = @@glassthickness 
 		@glassmaterial = @@glassmaterial 
 
-		@maxwallthicknes = @@maxwallthickness
+		@maxwallthickness = @@maxwallthickness
 		@makegroup = @@makegroup
 		@frontonly = @@frontonly
 
@@ -245,19 +244,21 @@ end
 
 		if @sel.length>0
 
-			if Sketchup.version[0,1].to_i >= 7
-				@model.start_operation("Windowizer4",true)
-			else
-				@model.start_operation "Windowizer4"
-			end
+			# Collect the faces first: create_window erases and pushpulls
+			# geometry, which changes the selection while we loop over it.
+			faces = @sel.grep(Sketchup::Face)
 
-			@sel.each do |entity|
-				if entity.typename=="Face"
-					create_window(entity)
+			@model.start_operation("Windowizer4", true)
+			begin
+				faces.each do |face|
+					create_window(face) if face.valid?
 				end
+				@model.commit_operation
+			rescue Exception => e
+				@model.abort_operation
+				UI.messagebox("Windowizer4 could not create the window:\n#{e.message}")
+				raise
 			end
-
-			@model.commit_operation
 
 		end
 
@@ -480,7 +481,7 @@ end
 						rpt,rv1 = @model.raytest([vpt,v1])
 						if rpt && rv1
 							rv1.each do |rventity|
-								if (vpt.distance(rpt) <= (@framethickness+@frameinset) && rventity.typename=="Face")
+								if (vpt.distance(rpt) <= (@framethickness+@frameinset) && rventity.is_a?(Sketchup::Face))
 									rventity.erase!
 									break
 								end
@@ -493,7 +494,7 @@ end
 					rpt,rv1 = @model.raytest([vpt,v1])
 					if rpt && rv1
 						rv1.each do |rventity|
-							if (vpt.distance(rpt) <= @frameinset && rventity.typename=="Face")
+							if (vpt.distance(rpt) <= @frameinset && rventity.is_a?(Sketchup::Face))
 								rventity.erase!
 								break
 							end
@@ -507,7 +508,7 @@ end
 #				puts "rpt: #{rpt}\trv1: #{rv1}"
 				if rpt && rv1
 					rv1.each do |rventity|
-						if (vpt.distance(rpt) <= @frameinset && rventity.typename=="Face")
+						if (vpt.distance(rpt) <= @frameinset && rventity.is_a?(Sketchup::Face))
 							rventity.erase!
 							break
 						end
@@ -668,11 +669,11 @@ end
 
 		@delete_edges = []
 
-		@subframe.entities.each do |ent|
-			if ent.typename == "Edge"
-				ent.find_faces
-				check_edge(ent,towcs)
-			end
+		# find_faces adds faces to this collection, so loop over a copy.
+		@subframe.entities.grep(Sketchup::Edge).each do |ent|
+			next unless ent.valid?
+			ent.find_faces
+			check_edge(ent,towcs)
 		end
 
 		@delete_edges.each do |edge|
@@ -683,8 +684,8 @@ end
 
 		if @glassinset != 0
 			v1.length = @glassinset
-			faces = []
-			@subframe.entities.each{|e| faces << e if e.typename=="Face"}
+
+			faces = @subframe.entities.grep(Sketchup::Face)
 			faces.each{|pane| @newpanes << pane.vertices.collect{|v| v.position.transform(v1)} }
 		end
 			
@@ -717,10 +718,10 @@ end
 		end
 
 		if @frontonly == "Yes"
-			@frame.entities.each do |ent|
-				if ent.typename=="Face"
-					ent.erase! if (ent.normal.parallel?(frameface.normal) && ent != frameface)
-				end
+			# Erasing while looping over the live collection can skip faces.
+			@frame.entities.grep(Sketchup::Face).each do |ent|
+				next unless ent.valid?
+				ent.erase! if (ent.normal.parallel?(frameface.normal) && ent != frameface)
 			end
 		end
 
@@ -863,7 +864,7 @@ end
 
 
 	def Windowizer4.show_dialog
-		optionsmanager()
+		Windowizer4.new
 	end
 
 		

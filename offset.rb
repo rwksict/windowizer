@@ -26,7 +26,7 @@ class Sketchup::Face
 	def offset(dist)
 #		return nil if dist==0
 		pi=Math::PI
-		if (not ((dist.class==Fixnum || dist.class==Float || dist.class==Length) && dist!=0))
+		if (not ((dist.is_a?(Numeric) || dist.is_a?(Length)) && dist!=0))
 			return nil
 		end
 		verts=self.outer_loop.vertices
@@ -56,7 +56,7 @@ class Array
 	def offset(dist)
 #		return nil if dist==0
 		pi=Math::PI
-		if (not ((dist.class==Fixnum || dist.class==Float || dist.class==Length) && dist!=0))
+		if (not ((dist.is_a?(Numeric) || dist.is_a?(Length)) && dist!=0))
 			return nil
 		end
 		verts = self
@@ -84,7 +84,7 @@ end
 
 class Sketchup::ArcCurve
 	def offset(dist)
-		return nil if dist==0 || (not (dist.class==Float || dist.class==Fixnum || dist.class==Length))
+		return nil if dist==0 || (not (dist.is_a?(Numeric) || dist.is_a?(Length)))
 		radius=self.radius+dist.to_f
 		Sketchup.active_model.active_entities.add_arc self.center, self.xaxis, self.normal, radius, self.start_angle, self.end_angle, self.count_edges
 	end
@@ -94,7 +94,7 @@ class Sketchup::Curve
 	def offset(dist)
 		return nil if self.count_edges<2
 		pi=Math::PI
-		if (not ((dist.class==Fixnum || dist.class==Float || dist.class==Length) && dist!=0))
+		if (not ((dist.is_a?(Numeric) || dist.is_a?(Length)) && dist!=0))
 			return nil
 		end
 		verts=self.vertices
