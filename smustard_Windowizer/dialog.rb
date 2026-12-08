@@ -47,18 +47,30 @@ module Windowizer
 
 
 
-	# Keeps the dialog's material lists current while it is open. One
-	# observer watches the active model's materials; an app observer moves
-	# it when the user switches, opens or creates a model (Mac can have
-	# several open). The observer only schedules a refresh: it never changes
-	# the model, which is what made observers crash-prone in old SketchUp.
-	class MaterialWatcher < Sketchup::MaterialsObserver
+	# Keeps the dialog in step with the model while it is open:
+	#  - material lists when materials are added, removed or renamed
+	#  - the New/Edit tab when the selection changes
+	# Observers only schedule a dialog update; they never change the model,
+	# which is what made observers crash-prone in old SketchUp. An app
+	# observer moves them when the user switches, opens or creates a model
+	# (Mac can have several open).
+	class ModelWatcher
 
-		def initialize(on_change)
-			@on_change = on_change
+		# What was selected first since the selection was last empty:
+		# :window, :face, or nil. A single click gives an order; a box
+		# selection doesn't, so then any window counts as first.
+		attr_reader :first_kind
+
+		def initialize(on_materials, on_selection)
+			@on_materials = on_materials
+			@on_selection = on_selection
 			@model = nil
-			@pending = false
-			@app_observer = AppWatcher.new(self)
+			@pending = {}
+			@first_kind = nil
+			@was_empty = true
+			@materials_observer = MaterialsObserver.new(self)
+			@selection_observer = SelectionObserver.new(self)
+			@app_observer = AppObserver.new(self)
 		end
 
 		def start
@@ -74,38 +86,72 @@ module Windowizer
 		def watch(model)
 			unwatch
 			@model = model
-			@model.materials.add_observer(self) if @model
-			changed
+			return unless @model
+			@model.materials.add_observer(@materials_observer)
+			@model.selection.add_observer(@selection_observer)
+			@was_empty = true
+			@first_kind = nil
+			selection_changed(@model.selection)
+			later(:materials)
 		end
 
 		def unwatch
-			@model.materials.remove_observer(self) if @model && @model.valid?
+			if @model && @model.valid?
+				@model.materials.remove_observer(@materials_observer)
+				@model.selection.remove_observer(@selection_observer)
+			end
 			@model = nil
 		end
 
-		def onMaterialAdd(_materials, _material);    changed; end
-		def onMaterialRemove(_materials, _material); changed; end
-		def onMaterialChange(_materials, _material); changed; end   # renames
+		def selection_changed(selection)
+			if selection.empty?
+				@first_kind = nil
+			elsif @was_empty || @first_kind.nil?
+				@first_kind =
+					if selection.length == 1
+						WindowData.find(selection.first) ? :window : :face
+					else
+						WindowData.find_all(selection.to_a).empty? ? :face : :window
+					end
+			end
+			@was_empty = selection.empty?
+			later(:selection)
+		end
 
-		# Many events can arrive together (importing a model with 200
-		# materials); refresh once, after they settle.
-		def changed
-			return if @pending
-			@pending = true
+		# Many events can arrive together (a box selection, importing 200
+		# materials); update the dialog once, after they settle.
+		def later(what)
+			return if @pending[what]
+			@pending[what] = true
 			UI.start_timer(0.1, false) do
-				@pending = false
-				@on_change.call
+				@pending[what] = false
+				(what == :materials ? @on_materials : @on_selection).call
 			end
 		end
 
-		class AppWatcher < Sketchup::AppObserver
+		class MaterialsObserver < Sketchup::MaterialsObserver
+			def initialize(watcher); @watcher = watcher; end
+			def onMaterialAdd(_m, _mat);    @watcher.later(:materials); end
+			def onMaterialRemove(_m, _mat); @watcher.later(:materials); end
+			def onMaterialChange(_m, _mat); @watcher.later(:materials); end   # renames
+		end
+
+		class SelectionObserver < Sketchup::SelectionObserver
+			def initialize(watcher); @watcher = watcher; end
+			def onSelectionAdded(sel, _e);   @watcher.selection_changed(sel); end
+			def onSelectionRemoved(sel, _e); @watcher.selection_changed(sel); end
+			def onSelectionBulkChange(sel);  @watcher.selection_changed(sel); end
+			def onSelectionCleared(sel);     @watcher.selection_changed(sel); end
+		end
+
+		class AppObserver < Sketchup::AppObserver
 			def initialize(watcher); @watcher = watcher; end
 			def onActivateModel(model); @watcher.watch(model); end
 			def onNewModel(model);      @watcher.watch(model); end
 			def onOpenModel(model);     @watcher.watch(model); end
 		end
 
-	end # class MaterialWatcher
+	end # class ModelWatcher
 
 
 
@@ -121,7 +167,14 @@ module Windowizer
 			"Save as style", "Load from style", "Styles", "Style name",
 			"Select one or more faces first.",
 			"A style with this name will be replaced.",
-			"(new)"
+			"(new)",
+			"New", "Edit",
+			"Select a window to edit it.",
+			"Editing one window. Apply rebuilds it.",
+			"Editing several windows at once is coming in Windowizer 5. Select one window.",
+			"Windowizer 3 window. Right-click it and choose Convert Windowizer 3 Window to rebuild it.",
+			"Frame inset and Front side only can't change while editing; they set the wall opening.",
+			"Style:"
 		]
 
 		HELP_TEXT = <<~TEXT
@@ -137,9 +190,40 @@ module Windowizer
 
 			Lengths use the model's units unless you type a unit (2", 50mm).
 			Styles are saved in the model.
+
+			Edit tab: select a window (made with Windowizer 4.4 or later) and
+			the dialog shows its settings; Apply rebuilds it. Frame inset and
+			Front side only are locked there, because they set the wall
+			opening. Select faces (or switch to New) to get your own values
+			back.
+
+			Paint tool: Alt-click (Command on Mac) a window to pick up its
+			settings, then click faces or windows to apply them.
 		TEXT
 
 		@@dialog = nil
+		@@watcher = nil
+		@@edit_window = nil   # WindowData::Window shown in the Edit tab
+
+		# What the selection means for the dialog: edit one window, several
+		# windows (not yet), or new windows on faces.
+		def selection_context
+			model = Sketchup.active_model
+			sel = model.selection
+			windows = WindowData.find_all(sel.to_a)
+			first = @@watcher ? @@watcher.first_kind : nil
+			first ||= windows.empty? ? :face : :window
+			@@edit_window = nil
+			if first == :window && windows.length == 1
+				w = windows.first
+				@@edit_window = w
+				{ tab: "edit", kind: w.kind.to_s, values: last_values.merge(w.values), style: w.style_name }
+			elsif first == :window && windows.length > 1
+				{ tab: "edit", kind: "several", count: windows.length }
+			else
+				{ tab: "new" }
+			end
+		end
 
 		def show_dialog
 			if @@dialog && @@dialog.visible?
@@ -153,7 +237,7 @@ module Windowizer
 				scrollable:      true,
 				resizable:       true,
 				width:           360,
-				height:          700,
+				height:          780,
 				min_width:       300,
 				min_height:      400,
 				style:           UI::HtmlDialog::STYLE_DIALOG
@@ -162,12 +246,23 @@ module Windowizer
 			add_callbacks(@@dialog)
 
 			dialog = @@dialog
-			watcher = MaterialWatcher.new(lambda {
-				next unless dialog.visible?
-				names = Helpers.material_names(Sketchup.active_model)
-				dialog.execute_script("Windowizer.setMaterials(#{names.to_json})")
-			})
-			@@dialog.set_on_closed { watcher.stop }
+			@@watcher = ModelWatcher.new(
+				lambda {
+					next unless dialog.visible?
+					names = Helpers.material_names(Sketchup.active_model)
+					dialog.execute_script("Windowizer.setMaterials(#{names.to_json})")
+				},
+				lambda {
+					next unless dialog.visible?
+					dialog.execute_script("Windowizer.setContext(#{selection_context.to_json})")
+				}
+			)
+			watcher = @@watcher
+			@@dialog.set_on_closed do
+				watcher.stop
+				@@watcher = nil
+				@@edit_window = nil
+			end
 			@@dialog.show
 			watcher.start
 		end
@@ -180,11 +275,23 @@ module Windowizer
 				dialog.execute_script("Windowizer.init(#{dialog_state.to_json})")
 			end
 
-			dialog.add_action_callback("apply") do |_ctx, values|
-				if Sketchup.active_model.selection.grep(Sketchup::Face).empty?
+			dialog.add_action_callback("apply") do |_ctx, values, tab, style_name|
+				if tab == "edit"
+					if @@edit_window && @@edit_window.valid? && @@edit_window.editable?
+						rebuilt = rebuild_window(@@edit_window, values, style_name)
+						if rebuilt
+							@@edit_window = rebuilt
+							# Keep the rebuilt window selected, so the tab stays on Edit.
+							@model.selection.clear
+							@model.selection.add(rebuilt.holder)
+						end
+					else
+						UI.messagebox(Strings["Select a window to edit it."])
+					end
+				elsif Sketchup.active_model.selection.grep(Sketchup::Face).empty?
 					UI.messagebox(Strings["Select one or more faces first."])
 				else
-					apply(values)
+					apply(values, style_name)
 				end
 			end
 
@@ -201,7 +308,7 @@ module Windowizer
 			dialog.add_action_callback("loadStyle") do |_ctx, name|
 				bind_model
 				data = styledata(name)
-				dialog.execute_script("Windowizer.setValues(#{values_hash(data).to_json})") if data
+				dialog.execute_script("Windowizer.styleLoaded(#{name.to_json}, #{values_hash(data).to_json})") if data
 			end
 
 			dialog.add_action_callback("help") do |_ctx|
@@ -223,7 +330,8 @@ module Windowizer
 				text:      Hash[UI_TEXT.map { |t| [t, Strings[t]] }],
 				materials: materials,
 				values:    values,
-				styles:    styles.sort
+				styles:    styles.sort,
+				context:   selection_context
 			}
 		end
 

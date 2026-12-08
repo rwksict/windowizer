@@ -61,9 +61,25 @@
 	button:disabled { opacity: .5; cursor: default; }
 	.style-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 3px 0; }
 	#stylehint { min-height: 1.3em; font-size: 12px; color: var(--warn); }
+	.tabs { display: flex; gap: 0; margin: -12px -14px 10px; border-bottom: 1px solid var(--line); background: #ececec; }
+	.tabs button {
+		flex: 1; border: 0; border-radius: 0; background: transparent; padding: 7px 0;
+		color: var(--muted); border-bottom: 2px solid transparent;
+	}
+	.tabs button.on { color: var(--fg); background: var(--bg); border-bottom-color: var(--accent); font-weight: 600; }
+	#contextnote { display: none; margin-bottom: 8px; padding: 6px 8px; border-radius: 3px; font-size: 12px; background: #fff4d6; border: 1px solid #e8d28f; }
+	#contextnote.on { display: block; }
+	#contextnote .style { display: block; margin-top: 2px; color: var(--muted); }
+	input:disabled { background: #eee; color: var(--muted); }
 </style>
 </head>
 <body>
+
+<div class="tabs">
+	<button type="button" id="tabnew" class="on" data-text="New"></button>
+	<button type="button" id="tabedit" data-text="Edit"></button>
+</div>
+<div id="contextnote"><span id="contexttext"></span><span class="style" id="contextstyle"></span></div>
 
 <div class="row"><label for="vpanes" data-text="Vertical panes"></label><input type="text" id="vpanes"></div>
 <div class="row"><label for="hpanes" data-text="Horizontal panes"></label><input type="text" id="hpanes"></div>
@@ -114,6 +130,11 @@ var Windowizer = (function () {
 	var text = {};
 	var materials = [];
 	var styleNames = [];
+	var LOCKED_IN_EDIT = ["frameinset", "frontonly"];
+	var tab = "new";
+	var working = null;        // New-tab values, kept while editing
+	var lastEdit = null;       // last Edit context from SketchUp
+	var styleSource = null;    // {name, values}: values still match this style?
 
 	function $(id) { return document.getElementById(id); }
 	function t(key) { return text[key] || key; }
@@ -167,6 +188,91 @@ var Windowizer = (function () {
 		$("savestyle").disabled = name === "";
 	}
 
+	// ---- New / Edit tabs ------------------------------------------------
+
+	function note(message, style) {
+		$("contexttext").textContent = message || "";
+		$("contextstyle").textContent = style ? t("Style:") + " " + style : "";
+		$("contextnote").classList.toggle("on", !!message);
+	}
+
+	function lock(on) {
+		LOCKED_IN_EDIT.forEach(function (id) {
+			$(id).disabled = on;
+			$(id).title = on ? t("Frame inset and Front side only can't change while editing; they set the wall opening.") : "";
+		});
+	}
+
+	function showTab(which) {
+		$("tabnew").classList.toggle("on", which === "new");
+		$("tabedit").classList.toggle("on", which === "edit");
+	}
+
+	function enterNew() {
+		if (tab === "edit" && working) setValues(working);
+		tab = "new";
+		working = null;
+		styleSource = null;
+		showTab("new");
+		lock(false);
+		note("");
+		$("apply").disabled = false;
+	}
+
+	function enterEdit(ctx) {
+		if (tab === "new") working = getValues();
+		tab = "edit";
+		showTab("edit");
+		lock(true);
+		styleSource = null;
+		if (!ctx) {
+			note(t("Select a window to edit it."));
+			$("apply").disabled = true;
+		} else if (ctx.kind === "several") {
+			note(t("Editing several windows at once is coming in Windowizer 5. Select one window."));
+			$("apply").disabled = true;
+		} else if (ctx.kind === "v3") {
+			setValues(ctx.values);
+			note(t("Windowizer 3 window. Right-click it and choose Convert Windowizer 3 Window to rebuild it."));
+			$("apply").disabled = true;
+		} else {
+			setValues(ctx.values);
+			if (ctx.style) styleSource = { name: ctx.style, values: JSON.stringify(getValues()) };
+			note(t("Editing one window. Apply rebuilds it."), ctx.style);
+			$("apply").disabled = false;
+		}
+	}
+
+	// From SketchUp whenever the selection changes.
+	function setContext(ctx) {
+		if (ctx.tab === "edit") {
+			lastEdit = ctx;
+			enterEdit(ctx);
+		} else {
+			lastEdit = null;
+			enterNew();
+		}
+	}
+
+	// The style name to record on new or edited windows: only if the
+	// values still match the style that was loaded.
+	function currentStyle() {
+		return (styleSource && styleSource.values === JSON.stringify(getValues())) ? styleSource.name : "";
+	}
+
+	// From SketchUp after "Load from style". In Edit, the locked fields keep
+	// the window's own values.
+	function styleLoaded(name, values) {
+		var keep = {};
+		if (tab === "edit") LOCKED_IN_EDIT.forEach(function (id) { keep[id] = id === "frontonly" ? ($(id).checked ? "Yes" : "No") : $(id).value; });
+		setValues(Object.assign({}, values, keep));
+		styleSource = { name: name, values: JSON.stringify(getValues()) };
+	}
+
+	function apply() {
+		if (!$("apply").disabled) call("apply", getValues(), tab, currentStyle());
+	}
+
 	function init(state) {
 		text = state.text || {};
 		materials = state.materials || [];
@@ -177,6 +283,7 @@ var Windowizer = (function () {
 		$("stylename").placeholder = t("Style name");
 		setValues(state.values || {});
 		fillStyles();
+		if (state.context) setContext(state.context);
 		updateStyleHint();
 	}
 
@@ -203,7 +310,9 @@ var Windowizer = (function () {
 	}
 
 	document.addEventListener("DOMContentLoaded", function () {
-		$("apply").addEventListener("click", function () { call("apply", getValues()); });
+		$("apply").addEventListener("click", apply);
+		$("tabnew").addEventListener("click", function () { if (tab !== "new") enterNew(); });
+		$("tabedit").addEventListener("click", function () { if (tab !== "edit") enterEdit(lastEdit); });
 		$("done").addEventListener("click", function () { call("done"); });
 		$("help").addEventListener("click", function () { call("help"); });
 		$("loadstyle").addEventListener("click", function () {
@@ -216,13 +325,14 @@ var Windowizer = (function () {
 		$("stylename").addEventListener("input", updateStyleHint);
 		TEXT_FIELDS.forEach(function (id) {
 			$(id).addEventListener("keydown", function (e) {
-				if (e.key === "Enter") call("apply", getValues());
+				if (e.key === "Enter") apply();
 			});
 		});
 		call("ready");
 	});
 
-	return { init: init, setValues: setValues, setStyles: setStyles, setMaterials: setMaterials, getValues: getValues };
+	return { init: init, setValues: setValues, setStyles: setStyles, setMaterials: setMaterials,
+		setContext: setContext, styleLoaded: styleLoaded, getValues: getValues };
 })();
 </script>
 </body>
