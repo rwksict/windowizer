@@ -10,6 +10,7 @@
 
 require 'sketchup.rb'
 require 'json'
+require 'base64'
 
 module Smustard
 module Windowizer
@@ -245,20 +246,24 @@ module Windowizer
 
 
 		PREF_SECTION = "Smustard_Windowizer"
-		PREF_KEY     = "last_values"
+		# Sketchup.read_default evaluates stored strings as Ruby, so a value with
+		# a quote in it (like 4") breaks it. The JSON is stored Base64-encoded,
+		# which has no quotes. (4.2.0 and 4.3.0 used "last_values", raw JSON;
+		# that key is no longer read.)
+		PREF_KEY     = "last_values_b64"
 
 		# The values used last time (kept between SketchUp sessions), falling
 		# back to the defaults for anything missing.
 		def last_values
 			values = default_values
-			saved = Sketchup.read_default(PREF_SECTION, PREF_KEY)
-			if saved.is_a?(String) && !saved.empty?
-				begin
-					stored = JSON.parse(saved)
+			begin
+				saved = Sketchup.read_default(PREF_SECTION, PREF_KEY)
+				if saved.is_a?(String) && !saved.empty?
+					stored = JSON.parse(Base64.strict_decode64(saved).force_encoding('UTF-8'))
 					values.merge!(stored.select { |k, v| values.key?(k) && v.is_a?(String) }) if stored.is_a?(Hash)
-				rescue JSON::ParserError
-					# Ignore a damaged preference and use the defaults.
 				end
+			rescue StandardError, ScriptError
+				# A damaged preference: use the defaults.
 			end
 			values
 		end
@@ -266,7 +271,7 @@ module Windowizer
 
 
 		def save_last_values(values)
-			Sketchup.write_default(PREF_SECTION, PREF_KEY, values.to_json)
+			Sketchup.write_default(PREF_SECTION, PREF_KEY, Base64.strict_encode64(values.to_json))
 		end
 
 	end # class WindowMaker

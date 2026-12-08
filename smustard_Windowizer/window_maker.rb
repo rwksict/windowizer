@@ -13,6 +13,8 @@ Usage :         select faces, set preferences,
 Date :          2008-10-24
 Type :		tool
 History:
+	4.3.1 (2026/12/08)	- removed the 4.3.0 rectangle shortcut (wrong geometry)
+								- fixed the dialog error when reading saved settings
 	4.3.0 (2026/12/08)	- faster: rectangular openings skip the intersect step
 								- material lists update while the dialog is open
 	4.2.0 (2026/12/08)	- new dialog (HtmlDialog); remembers last-used values between sessions
@@ -493,13 +495,7 @@ class WindowMaker
 		# used to recompute them for every edge).
 		@flat_igpoints = @igpoints.map { |poly| poly.map { |pt| pt.transform(towcs) } }
 
-		if rectangle?(flatpts, minx, maxx, miny, maxy)
-			# FAST PATH: the opening is a rectangle, so the panes are exactly the
-			# pane rectangles. Add them directly instead of intersecting boxes.
-			add_panes_directly(subframeface, flatpts[0].z, fromwcs)
-		else
-			isolate_panes_by_intersection(subframeface, towcs, v2)
-		end
+		isolate_panes_by_intersection(subframeface, towcs, v2)
 
 		@newpanes = []
 
@@ -653,34 +649,7 @@ class WindowMaker
 
 
 
-	# True when the flattened opening is a rectangle lined up with the face's
-	# axes (the usual storefront), so panes can be added without intersecting.
-	def rectangle?(flatpts, minx, maxx, miny, maxy)
-		return false unless flatpts.length == 4
-		tol = 0.001
-		flatpts.all? do |pt|
-			((pt.x - minx).abs < tol || (pt.x - maxx).abs < tol) &&
-			((pt.y - miny).abs < tol || (pt.y - maxy).abs < tol)
-		end
-	end
-
-
-
-	# Fast path: put the pane rectangles straight into the subframe, on the
-	# opening's plane (z), facing the same way as the opening face.
-	def add_panes_directly(subframeface, z, fromwcs)
-		normal = subframeface.normal
-		subframeface.erase!
-		@flat_igpoints.each do |poly|
-			pts = poly.map { |pt| Geom::Point3d.new(pt.x, pt.y, z).transform(fromwcs) }
-			face = @subframe.entities.add_face(pts)
-			face.reverse! if face && face.normal.dot(normal) < 0
-		end
-	end
-
-
-
-	# General path for any shape: build a box per pane, intersect the boxes
+	# Build a box per pane, intersect the boxes
 	# with the opening face, then delete the edges that aren't pane edges.
 	def isolate_panes_by_intersection(subframeface, towcs, v2)
 	#	CREATE BOXES FOR INTERSECTING
