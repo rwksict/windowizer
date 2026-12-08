@@ -13,6 +13,8 @@ Usage :         select faces, set preferences,
 Date :          2008-10-24
 Type :		tool
 History:
+	4.2.0 (2026/12/08)	- new dialog (HtmlDialog); remembers last-used values between sessions
+								- translations moved to strings/*.strings; loader is smustard_Windowizer.rb
 	4.1.1 (2026/12/08)	- checks all dialog values before building, with one message
 								- creates FrameColor/GlassColor when missing
 								- works on faces inside open groups; ignores hidden geometry
@@ -78,8 +80,6 @@ class WindowMaker
 #	@@idset = %w(vpanes hpanes framewidth frameheight framethickness frameinset framematerial mullwidth mullheight mullthickness glassinset glassthickness glassmaterial)
 	@@idset = %w(vpanes hpanes framewidth framethickness frameinset framematerial mullwidth mullheight glassinset glassthickness glassmaterial maxwallthickness makegroup frontonly)
 
-	@@dlg = UI::WebDialog.new("Windowizer4",false,"Windowizer4Dialog",330,620,20,20,true)
-
 	@@vpanes = 2
 	@@hpanes = 2
 
@@ -113,59 +113,25 @@ class WindowMaker
 
 
 	def initialize
+		bind_model
+		show_dialog
+	end
 
+
+
+	# Points this object at the active model and loads the styles saved in
+	# it. Called again by each dialog action, because the user may have
+	# switched models (Mac) while the dialog was open.
+	def bind_model
 		@model = Sketchup.active_model
 		@sel = @model.selection
-
-		@dict = @model.attribute_dictionaries
-
-		if  @dict == nil || (not @dict["Windowizer4styles"])
-			Sketchup.active_model.set_attribute("Windowizer4styles","item0","")
-			@dict=Sketchup.active_model.attribute_dictionaries["Windowizer4styles"]
-			@dict.delete_key("item0")
-			check_volatile_styles()
-		else
-			@dict=Sketchup.active_model.attribute_dictionaries["Windowizer4styles"]
+		@dict = @model.attribute_dictionary("Windowizer4styles")
+		if @dict
 			get_existing_styles()
+		else
+			@dict = @model.attribute_dictionary("Windowizer4styles", true)
+			check_volatile_styles()
 		end
-
-		@vpanes = @@vpanes 
-
-
-		@hpanes = @@hpanes
-
-		@framewidth = @@framewidth
-#		@frameheight = @@frameheight 
-		@framethickness = @@framethickness 
-		@frameinset = @@frameinset 
-		@framematerial = @@framematerial 
-
-		@mullwidth = @@mullwidth 
-		@mullheight = @@mullheight 
-#		@mullthickness = @@mullthickness 
-
-		@glassinset = @@glassinset 
-		@glassthickness = @@glassthickness 
-		@glassmaterial = @@glassmaterial 
-
-		@maxwallthickness = @@maxwallthickness
-		@makegroup = @@makegroup
-		@frontonly = @@frontonly
-
-		@dlg = @@dlg
-
-		@dlg.add_action_callback("checkstyle") {|d,p| stylecheck(p) }
-		@dlg.add_action_callback("getstyle")	{|d,p| populate_dialog(p)}
-		@dlg.add_action_callback("addstyle")	{|d,p| addstyle(p) }
-		@dlg.add_action_callback("apply")		{|d,p| apply()}
-		@dlg.add_action_callback("done")			{|d,p| @dlg.close() }
-		@dlg.add_action_callback("help")			{|d,p| help() }
-		@dlg.add_action_callback("populate")	{|d,p| populate_dialog() }
-		@dlg.add_action_callback("setframecolor") {|d,p| set_color("frame",p)}
-		@dlg.add_action_callback("setglasscolor") {|d,p| set_color("glass",p)}
-
-		optionsmanager()
-
 	end
 
 
@@ -186,33 +152,10 @@ class WindowMaker
 
 
 
-	def addstyle(params)
-		@dlg.execute_script("document.getElementById(\"styleprompt\").innerHTML = '';")
-		stylename,index = params.split("&")
-		values = []
-		if stylename == ""
-			puts "no name provided" 
-			return nil
-		end
-		@@idset.each do |id|
-			values << @dlg.get_element_value(id)
-		end
-	#	@dlg.execute_script()
-		add_style(stylename,values) unless stylename == ""
-	end
-
-
-
-	def getstyle(name)
-		populate_dialog(name)
-	end
-
-
-
-	def apply()
-#		UI.messagebox("apply")
-		@values = {}
-		@@idset.each {|id| @values[id] = @dlg.get_element_value(id)}
+	# values: Hash of dialog field id => string, sent by the dialog.
+	def apply(values)
+		bind_model
+		@values = values
 
 		# CHECK EVERY VALUE BEFORE CHANGING THE MODEL
 
@@ -254,6 +197,7 @@ class WindowMaker
 
 		@maxwallthickness = lengths["maxwallthickness"]
 		@@maxwallthickness = @maxwallthickness
+		save_last_values(values)
 		@makegroup = @values["makegroup"]
 		@frontonly = @values["frontonly"]
 
@@ -287,141 +231,6 @@ class WindowMaker
 				raise
 			end
 
-		end
-
-	end
-
-
-
-	def help()
-		UI.messagebox("help")
-	end
-
-
-
-	def set_color(type,material)
-		if type=="frame"
-			@framematerial = material
-		elsif type == "glass"
-			@glassmaterial = material
-		end
-	end
-
-
-
-	def optionsmanager()
-		default_html = File.join(__dir__, "html", "windowizer4-en-US.html")
-		dlghtml = "/windowizer4-"+Sketchup.get_locale+".html"
-		html = File.join(__dir__, "html") + dlghtml
-		@dlg = @@dlg unless @dlg
-		(Dir[html]==[]) ? (@dlg.set_file(default_html)) : (@dlg.set_file(html))
-		@dlg.show
-		sleep(0.3)
-		populate_dialog()
-
-	end
-
-
-
-	def populate_dialog(stylename=nil)
-
-		matlist = Helpers.material_names(@model)
-
-		matlist.each_with_index do |material,i|
-			js = "document.getElementById(\"framematerial\")[#{i+1}] = new Option('#{material}','#{material}'"
-			if @framematerial == material				#	SELECTED MATERIAL
-				js += ",true,true"
-			end
-			js +=");"
-			@dlg.execute_script(js)
-
-			js = "document.getElementById(\"glassmaterial\")[#{i+1}] = new Option('#{material}','#{material}'"
-			if @glassmaterial == material				#	SELECTED MATERIAL
-				js += ",true,true"
-			end
-			js += ");"
-			@dlg.execute_script(js)
-
-		end
-
-	### SET 'MAKEGROUP' AND 'FRONTONLY' OPTION ITEMS
-	#
-	#
-
-		@makegroup = "Yes" unless @makegroup=="No"
-		@frontonly = "No" unless @frontonly=="Yes"
-	
-		js = "document.getElementById(\"makegroup\")[0] = new Option('Yes','Yes'"
-		if @makegroup=="Yes"
-			js += ",true,true"
-		end
-		js += ");"
-		@dlg.execute_script(js)
-
-		js = "document.getElementById(\"makegroup\")[1] = new Option('No','No'"
-		if @makegroup=="No"
-			js += ",true,true"
-		end
-		js += ");"
-		@dlg.execute_script(js)
-
-		js = "document.getElementById(\"frontonly\")[0] = new Option('Yes','Yes'"
-		if @frontonly=="Yes"
-			js += ",true,true"
-		end
-		js += ");"
-		@dlg.execute_script(js)
-
-		js = "document.getElementById(\"frontonly\")[1] = new Option('No','No'"
-		if @frontonly=="No"
-			js += ",true,true"
-		end
-		js += ");"
-		@dlg.execute_script(js)
-	#
-	#
-	### END 'MAKEGROUP' AND 'FRONTONLY' OPTION ITEMS
-
-		if stylename && stylename != ""
-			valueset = styledata(stylename)
-			js = "document.getElementById(\"getstyle\")[0] = new Option('','',false,true);"
-			@dlg.execute_script(js)
-		else
-			valueset = [@@vpanes,@@hpanes,@@framewidth,@@framethickness,@@frameinset,@@framematerial,@@mullwidth,@@mullheight,@@glassinset,@@glassthickness,@@glassmaterial,@@maxwallthickness,@@makegroup,@@frontonly]
-		end
-
-
-
-		@@idset.each_with_index do |id,i|
-			#puts "#{id} = #{valueset[i]}"
-			if id=="maxwallthickness"
-				value = valueset[i]
-			#	puts "value was #{value}"
-
-#				if value.to_s.index('"')			# THIS WORKS OKAY, BUT CREATES >12" PARAMETERS (IE 16").
-#					value = valueset[i].to_f		# THE SECTION BELOW CHANGES THIS - IT ACCEPTS INCH OR
-#					value = value.to_s + '"'		# FOOT-INCH INPUT
-
-				if value.to_s.index("'")
-					value = value.to_s
-					value["'"] = '\\\''
-				else
-					value = value.to_s
-				end
-				#puts "value changed to #{value}"
-			else
-				value = valueset[i].to_s
-			end
-		#	js = "document.getElementById(\"#{id}\").value='#{valueset[i].to_s}'"
-			js = "document.getElementById(\"#{id}\").value='#{value}'"
-			@dlg.execute_script(js)
-		end
-
-		
-
-		styles.each_with_index do |name,i|
-			js = "document.getElementById(\"getstyle\")[#{i+1}] = new Option('#{name}');"
-			@dlg.execute_script(js)
 		end
 
 	end
@@ -913,37 +722,6 @@ class WindowMaker
 
 	def apply_style
 		# ADD CODE
-	end
-
-
-
-	def stylecheck(val=nil)
-		namecheck = false
-		return nil if val == nil
-	#	puts "checking #{val}"
-		if styles.length>0
-		#	puts "checking #{val} against styles"
-			styles.each do |style|
-			#	puts style.index(val)
-				if	style.index(val)==0	# COMPARE TO EXISTING NAME
-					if style==val			# EXACT MATCH TO EXISTING NAME
-						@dlg.execute_script("document.getElementById(\"styleprompt\").innerHTML = '#{val}';")
-						@dlg.execute_script("document.getElementById(\"styleprompt\").style.color = '#a00';")
-						break
-					else						# SIMILAR TO EXISTING NAME
-						@dlg.execute_script("document.getElementById(\"styleprompt\").innerHTML = '#{val}';")
-						@dlg.execute_script("document.getElementById(\"styleprompt\").style.color = '#bb0';")
-						namecheck = true
-					end
-				else							# UNIQUE NAME
-					@dlg.execute_script("document.getElementById(\"styleprompt\").innerHTML = '#{val}';")
-					@dlg.execute_script("document.getElementById(\"styleprompt\").style.color = '#0a0';") unless namecheck
-				end
-			end
-		else									# NO OTHER STYLES IN MODEL
-			@dlg.execute_script("document.getElementById('styleprompt').style.color = '#0a0'")
-			@dlg.execute_script("document.getElementById(\"styleprompt\").innerHTML = '#{val}';")
-		end
 	end
 
 

@@ -1,0 +1,22 @@
+// Windowizer dialog text: de
+// Format: "English text" = "translation";  Missing lines show in English.
+
+"Vertical panes" = "Vertikale Scheiben";
+"Horizontal panes" = "Horizontale Scheiben";
+"Frame width" = "Rahmenbreite";
+"Frame thickness" = "Rahmenstärke";
+"Frame inset" = "Rahmentiefe";
+"Frame material" = "Rahmenmaterial";
+"Mullion width" = "Mittelpfostenbreite";
+"Mullion height" = "Mittelpfostentiefe";
+"Glass inset" = "Glastiefe";
+"Glass thickness" = "Glasstärke";
+"Glass material" = "Glasmaterial";
+"Max wall thickness" = "Maximale Wandstärke";
+"Make group" = "Gruppieren";
+"Front side only" = "Nur Vorderseite";
+"Apply" = "Anwenden";
+"Done" = "Fertig";
+"Help" = "Hilfe";
+"Save as style" = "Als Stil speichern";
+"Load from style" = "Stil laden";

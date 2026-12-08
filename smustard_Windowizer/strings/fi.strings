@@ -1,0 +1,21 @@
+// Windowizer dialog text: fi
+// Format: "English text" = "translation";  Missing lines show in English.
+
+"Vertical panes" = "ruutuja pystysuunnassa";
+"Horizontal panes" = "ruutuja vaakasuunnassa";
+"Frame width" = "kehyksen leveys";
+"Frame thickness" = "kehyksen paksuus";
+"Frame inset" = "kehyksen upotus";
+"Frame material" = "kehysmateriaali";
+"Mullion width" = "pystypuitteen leveys";
+"Mullion height" = "vaakapuitteen leveys";
+"Glass inset" = "lasin upotus";
+"Glass thickness" = "lasin paksuus";
+"Glass material" = "lasimateriaali";
+"Max wall thickness" = "suurin seinäpaksuus";
+"Make group" = "ryhmitä";
+"Apply" = "Käytä";
+"Done" = "Valmis";
+"Help" = "Apu";
+"Save as style" = "tallenna tyyli";
+"Load from style" = "lataa tyyli";

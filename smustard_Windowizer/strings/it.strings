@@ -1,0 +1,22 @@
+// Windowizer dialog text: it
+// Format: "English text" = "translation";  Missing lines show in English.
+
+"Vertical panes" = "n° vetrate verticali";
+"Horizontal panes" = "n° vetrate orizzontali";
+"Frame width" = "Telaio - larghezza";
+"Frame thickness" = "Telaio - spessore";
+"Frame inset" = "Telaio - profondità";
+"Frame material" = "Telaio - materiale";
+"Mullion width" = "Telaio traversi interni - larghezza";
+"Mullion height" = "Telaio montanti interni - larghezza";
+"Glass inset" = "Vetro - profondità";
+"Glass thickness" = "Vetro - spessore";
+"Glass material" = "Vetro - materiale";
+"Max wall thickness" = "Parete - spessore (max)";
+"Make group" = "Crea gruppo";
+"Front side only" = "Solo lato anteriore";
+"Apply" = "applica";
+"Done" = "ok";
+"Help" = "aiuto";
+"Save as style" = "salva stile";
+"Load from style" = "carica stile";

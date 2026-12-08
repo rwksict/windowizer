@@ -1,0 +1,22 @@
+// Windowizer dialog text: fr
+// Format: "English text" = "translation";  Missing lines show in English.
+
+"Vertical panes" = "Panneaux verticaux";
+"Horizontal panes" = "Panneaux horizontaux";
+"Frame width" = "Largeur dormant";
+"Frame thickness" = "Epaisseur dormant";
+"Frame inset" = "Feuillure";
+"Frame material" = "Materiau dormant";
+"Mullion width" = "Largeur petit bois";
+"Mullion height" = "Hauteur petit bois";
+"Glass inset" = "Feuillure vitrage";
+"Glass thickness" = "Epaisseur vitrage";
+"Glass material" = "Materiau vitrage";
+"Max wall thickness" = "Epaisseur maxi du mur";
+"Make group" = "Creer groupe";
+"Front side only" = "Façade avant seulement";
+"Apply" = "Appliquer";
+"Done" = "Valider";
+"Help" = "Aide";
+"Save as style" = "Enregistrer style";
+"Load from style" = "Charger style";

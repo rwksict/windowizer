@@ -3,7 +3,7 @@
 # Windowizer: makes storefront windows from selected faces.
 #
 # This is the loader that SketchUp reads at startup. It only registers the
-# extension; the code itself is in the windowizer folder and loads when
+# extension; the code is in the folder of the same name and loads when
 # the extension is enabled in Extension Manager.
 
 require 'sketchup.rb'
@@ -14,7 +14,7 @@ module Windowizer
 
 	PLUGIN_ID   = File.basename(__FILE__, '.rb')
 	PLUGIN_DIR  = File.join(File.dirname(__FILE__), PLUGIN_ID)
-	VERSION     = '4.1.1'
+	VERSION     = '4.2.0'
 
 	unless file_loaded?(__FILE__)
 		EXTENSION = SketchupExtension.new('Windowizer', File.join(PLUGIN_DIR, 'main'))
