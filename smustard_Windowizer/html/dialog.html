@@ -180,6 +180,15 @@ var Windowizer = (function () {
 		updateStyleHint();
 	}
 
+	// Called when materials are added, removed or renamed while the dialog
+	// is open. Keeps each list's current choice.
+	function setMaterials(names) {
+		var frame = $("framematerial").value, glass = $("glassmaterial").value;
+		materials = names || [];
+		fillMaterials("framematerial", frame);
+		fillMaterials("glassmaterial", glass);
+	}
+
 	function setStyles(names, selected) {
 		styleNames = names;
 		fillStyles(selected);
@@ -213,7 +222,7 @@ var Windowizer = (function () {
 		call("ready");
 	});
 
-	return { init: init, setValues: setValues, setStyles: setStyles, getValues: getValues };
+	return { init: init, setValues: setValues, setStyles: setStyles, setMaterials: setMaterials, getValues: getValues };
 })();
 </script>
 </body>

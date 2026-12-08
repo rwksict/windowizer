@@ -13,6 +13,10 @@ Usage :         select faces, set preferences,
 Date :          2008-10-24
 Type :		tool
 History:
+	4.3.1 (2026/12/08)	- removed the 4.3.0 rectangle shortcut (wrong geometry)
+								- fixed the dialog error when reading saved settings
+	4.3.0 (2026/12/08)	- faster: rectangular openings skip the intersect step
+								- material lists update while the dialog is open
 	4.2.0 (2026/12/08)	- new dialog (HtmlDialog); remembers last-used values between sessions
 								- translations moved to strings/*.strings; loader is smustard_Windowizer.rb
 	4.1.1 (2026/12/08)	- checks all dialog values before building, with one message
@@ -441,8 +445,6 @@ class WindowMaker
 		dx = maxx - minx
 		dy = maxy - miny
 
-		@intersectgroup = @frame.entities.add_group
-		@igents = @intersectgroup.entities
 		@igpoints = []
 
 	#	bounds = [Geom::Point3d.new(minx,miny,0),Geom::Point3d.new(maxx,miny,0),Geom::Point3d.new(maxx,maxy,0),Geom::Point3d.new(minx,maxy,0)]
@@ -489,39 +491,11 @@ class WindowMaker
 			end
 		end
 
-	#	CREATE BOXES FOR INTERSECTING
+		# Pane outlines flattened to the face plane, computed once (check_edge
+		# used to recompute them for every edge).
+		@flat_igpoints = @igpoints.map { |poly| poly.map { |pt| pt.transform(towcs) } }
 
-		@igfaces = []
-		@igpoints.each do |facepts|
-			if @frameinset == 0
-				facepts = facepts.collect{|pt| pt.transform(v2)}
-			end
-			@igfaces << @igents.add_face(facepts.uniq)
-		end
-
-		@igfaces.each{|face| face.pushpull(-(@maxwallthickness * 2)); face.pushpull(@maxwallthickness)}
-		
-
-		junktransformation = Geom::Transformation.new
-
-	#	entities.intersect_with(recurse, transformation1, target entities, transformation2, hidden, entities2)
-		@igents.intersect_with(nil, junktransformation, @subframe.entities, junktransformation, nil, @subframe)
-		@intersectgroup.erase!
-
-	#	ISOLATE PANE FACES
-
-		@delete_edges = []
-
-		# find_faces adds faces to this collection, so loop over a copy.
-		@subframe.entities.grep(Sketchup::Edge).each do |ent|
-			next unless ent.valid?
-			ent.find_faces
-			check_edge(ent,towcs)
-		end
-
-		@delete_edges.each do |edge|
-			edge.erase! if edge.valid?
-		end
+		isolate_panes_by_intersection(subframeface, towcs, v2)
 
 		@newpanes = []
 
@@ -675,13 +649,55 @@ class WindowMaker
 
 
 
+	# Build a box per pane, intersect the boxes
+	# with the opening face, then delete the edges that aren't pane edges.
+	def isolate_panes_by_intersection(subframeface, towcs, v2)
+	#	CREATE BOXES FOR INTERSECTING
+
+		@intersectgroup = @frame.entities.add_group
+		@igents = @intersectgroup.entities
+
+		@igfaces = []
+		@igpoints.each do |facepts|
+			if @frameinset == 0
+				facepts = facepts.collect{|pt| pt.transform(v2)}
+			end
+			@igfaces << @igents.add_face(facepts.uniq)
+		end
+
+		@igfaces.each{|face| face.pushpull(-(@maxwallthickness * 2)); face.pushpull(@maxwallthickness)}
+		
+
+		junktransformation = Geom::Transformation.new
+
+	#	entities.intersect_with(recurse, transformation1, target entities, transformation2, hidden, entities2)
+		@igents.intersect_with(nil, junktransformation, @subframe.entities, junktransformation, nil, @subframe)
+		@intersectgroup.erase!
+
+	#	ISOLATE PANE FACES
+
+		@delete_edges = []
+
+		# find_faces adds faces to this collection, so loop over a copy.
+		@subframe.entities.grep(Sketchup::Edge).each do |ent|
+			next unless ent.valid?
+			ent.find_faces
+			check_edge(ent,towcs)
+		end
+
+		@delete_edges.each do |edge|
+			edge.erase! if edge.valid?
+		end
+	end
+
+
+
 	def check_edge(edge,towcs)
 		pt1 = edge.start.position
 		pt2 = edge.end.position
 		midpoint = (Geom::Point3d.new([(pt1.x+pt2.x)/2,(pt1.y+pt2.y)/2,(pt1.z+pt2.z)/2])).transform!(towcs)
 
-		@igpoints.each do |igpoint|
-			polygon = igpoint.collect{|pt| pt.transform(towcs)}
+		@flat_igpoints.each do |polygon|
 			return if Geom.point_in_polygon_2D(midpoint,polygon,true)
 		end
 
@@ -691,9 +707,9 @@ class WindowMaker
 
 
 	def check_points(points,poly,towcs)
+		polygon = poly.collect{|pt| pt.transform(towcs)}
 		points.each do |point|
 			pt1 = point.transform(towcs)
-			polygon = poly.collect{|pt| pt.transform(towcs)}
 			return nil unless Geom.point_in_polygon_2D(pt1,polygon,false)
 		end
 
