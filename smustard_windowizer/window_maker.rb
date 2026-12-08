@@ -13,6 +13,8 @@ Usage :         select faces, set preferences,
 Date :          2008-10-24
 Type :		tool
 History:
+	4.1.0 (2026/12/08)	- packaged as a SketchupExtension (Extension Manager), code in one module
+								- no longer changes Ruby's Array or SketchUp's Face/Curve classes
 	4.004 (2026/12/08)	- runs on SketchUp 2024+ (Ruby 3.2): removed Fixnum checks
 								- fixed faces skipped when several were selected
 								- failed runs now undo cleanly
@@ -62,17 +64,12 @@ To Do List:
 
 
 require 'sketchup.rb'
-require 'arraysum.rb'
-require 'array_to.rb'
-require 'getMaterials.rb'
-require 'offset.rb'
-require 'windowizer4stylemanager.rb'
-#require 'face_curves.rb'
 
 
+module Smustard
+module Windowizer
 
-
-class Windowizer4
+class WindowMaker
 
 #	@@idset = %w(vpanes hpanes framewidth frameheight framethickness frameinset framematerial mullwidth mullheight mullthickness glassinset glassthickness glassmaterial)
 	@@idset = %w(vpanes hpanes framewidth framethickness frameinset framematerial mullwidth mullheight glassinset glassthickness glassmaterial maxwallthickness makegroup frontonly)
@@ -283,9 +280,9 @@ end
 
 
 	def optionsmanager()
-		default_html = File.dirname(__FILE__) + "/windowizer4-en-US.html"
+		default_html = File.join(__dir__, "html", "windowizer4-en-US.html")
 		dlghtml = "/windowizer4-"+Sketchup.get_locale+".html"
-		html = File.dirname(__FILE__) + dlghtml
+		html = File.join(__dir__, "html") + dlghtml
 		@dlg = @@dlg unless @dlg
 		(Dir[html]==[]) ? (@dlg.set_file(default_html)) : (@dlg.set_file(html))
 		@dlg.show
@@ -298,7 +295,7 @@ end
 
 	def populate_dialog(stylename=nil)
 
-		matlist = getMaterials().split("|")
+		matlist = Helpers.material_names(@model)
 
 		matlist.each_with_index do |material,i|
 			js = "document.getElementById(\"framematerial\")[#{i+1}] = new Option('#{material}','#{material}'"
@@ -565,12 +562,12 @@ end
 
 		@subframe = @frame.entities.add_group
 		if @framewidth > 0
-			pts2 = @points.offset(-@framewidth)
+			pts2 = Helpers.offset_points(@points, -@framewidth)
 
 			# CHECK THAT pts2 POINTS ARE WITHIN @points
 
 			unless check_points(pts2,@points,towcs)
-				pts2 = @points.offset(@framewidth)
+				pts2 = Helpers.offset_points(@points, @framewidth)
 			end
 
 		else
@@ -863,8 +860,8 @@ end
 
 
 
-	def Windowizer4.show_dialog
-		Windowizer4.new
+	def self.show_dialog
+		new
 	end
 
 		
@@ -875,16 +872,7 @@ end
 #####
 
 
-end #class Windowizer4
+end # class WindowMaker
 
-
-unless file_loaded?(__FILE__)
-	file_loaded(__FILE__)
-	UI.menu("Plugins").add_item("Windowizer4") { (Windowizer4.new) }
-
-	UI.add_context_menu_handler do |menu|
-		menu.add_separator
-		submenu=menu.add_item("Windowizer4"){ Windowizer4.new }
-	end
-	
-end
+end # module Windowizer
+end # module Smustard

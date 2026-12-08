@@ -16,11 +16,12 @@ History:
 =end
 
 require 'sketchup.rb'
-#require 'windowizer4.rb'
 
 
+module Smustard
+module Windowizer
 
-class Windowizer4
+class WindowMaker
 
 	def styles
 		@@styles.keys
@@ -92,19 +93,19 @@ class Windowizer4
 
 
 
-	def Windowizer4.styles
+	def self.styles
 		@@styles.keys
 	end
 
 
 
-	def Windowizer4.import_styles
+	def self.import_styles
 		puts "IMPORT STYLE"
 	end
 
 
 
-	def Windowizer4.export_styles
+	def self.export_styles
 		puts "EXPORT STYLE"
 		styles.each{|style| puts style}
 	end
@@ -112,3 +113,6 @@ class Windowizer4
 
 
 end
+
+end # module Windowizer
+end # module Smustard
