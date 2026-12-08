@@ -1,0 +1,22 @@
+// Windowizer dialog text: el
+// Format: "English text" = "translation";  Missing lines show in English.
+
+"Vertical panes" = "Αριθμός κάθετων στοιχείων";
+"Horizontal panes" = "Αριθμός οριζόντιων στοιχείων";
+"Frame width" = "Πλάτος πλαισίου";
+"Frame thickness" = "Πάχος πλαισίου";
+"Frame inset" = "Υποχώρηση πλαισίου";
+"Frame material" = "Υλικό πλαισίου";
+"Mullion width" = "Πάχος καϊτιού";
+"Mullion height" = "Ύψος καϊτιού";
+"Glass inset" = "Εσοχή τζαμιού";
+"Glass thickness" = "Πάχος τζαμιού";
+"Glass material" = "Υλικό τζαμιού";
+"Max wall thickness" = "Μέγιστο πάχος τοίχου";
+"Make group" = "Αποτέλεσμα Group";
+"Front side only" = "Δημιουργία μόνο εξωτερικής μεριάς";
+"Apply" = "Εφαρμογή";
+"Done" = "Εντάξει";
+"Help" = "Βοήθεια";
+"Save as style" = "Αποθήκευση ως στύλ";
+"Load from style" = "Φόρτωση απο στύλ";

@@ -1,0 +1,22 @@
+// Windowizer dialog text: ro
+// Format: "English text" = "translation";  Missing lines show in English.
+
+"Vertical panes" = "panouri verticale";
+"Horizontal panes" = "panouri orizontale";
+"Frame width" = "latime cadru";
+"Frame thickness" = "grosime cadru";
+"Frame inset" = "insertie cadru";
+"Frame material" = "material cadru";
+"Mullion width" = "latime montant";
+"Mullion height" = "inaltime montant";
+"Glass inset" = "insertie sticla";
+"Glass thickness" = "grosime sticla";
+"Glass material" = "material sticla";
+"Max wall thickness" = "grosime maxima perete";
+"Make group" = "creare grup";
+"Front side only" = "numai fata";
+"Apply" = "aplica";
+"Done" = "gata";
+"Help" = "ajutor";
+"Save as style" = "salvare stil";
+"Load from style" = "incarcare stil";

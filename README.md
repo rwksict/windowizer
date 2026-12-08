@@ -7,11 +7,15 @@ A SketchUp extension that makes storefront windows from selected faces.
 Copy these into your SketchUp `Plugins` folder:
 
 ```
-smustard_windowizer.rb
-smustard_windowizer/
+smustard_Windowizer.rb
+smustard_Windowizer/
 ```
 
 Then restart SketchUp. Windowizer appears under **Extensions** (or **Plugins**) and in the right-click menu when a face is selected, and can be turned on or off in **Extension Manager**.
+
+### Upgrading from 4.1.x
+
+Delete `smustard_windowizer.rb` and the `smustard_windowizer` folder (lowercase w) before copying in the new ones. The loader was renamed to match the other Smustard extensions.
 
 ### Upgrading from Windowizer 4.0
 
@@ -31,3 +35,13 @@ getMaterials.rb
 (Keep `offset.rb`, `arraysum.rb`, `array_to.rb` or `getMaterials.rb` only if another plugin of yours still needs them.)
 
 Styles saved in your models still load.
+
+## Translations
+
+Dialog text comes from `smustard_Windowizer/strings/<locale>.strings` (for example `de.strings` or `pt-BR.strings`), one line per label:
+
+```
+"Frame width" = "Rahmenbreite";
+```
+
+Anything without a translation shows in English. To add a language, copy an existing file and rename it to SketchUp's locale code.

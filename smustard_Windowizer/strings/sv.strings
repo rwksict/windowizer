@@ -1,0 +1,22 @@
+// Windowizer dialog text: sv
+// Format: "English text" = "translation";  Missing lines show in English.
+
+"Vertical panes" = "Antal vertikala rutor";
+"Horizontal panes" = "Antal horisontella rutor";
+"Frame width" = "Karmbredd";
+"Frame thickness" = "Karmtjocklek";
+"Frame inset" = "Karmförskjutning";
+"Frame material" = "Karmmaterial";
+"Mullion width" = "Spröjsbredd";
+"Mullion height" = "Spröjshöjd";
+"Glass inset" = "Glasförskjutning";
+"Glass thickness" = "Glastjocklek";
+"Glass material" = "Glasmaterial";
+"Max wall thickness" = "Maximal väggtjocklek";
+"Make group" = "Skapa som grupp";
+"Front side only" = "Endast på väggens utsida";
+"Apply" = "Utför";
+"Done" = "Färdig";
+"Help" = "Hjälp";
+"Save as style" = "Spara stil";
+"Load from style" = "Ladda stil";

@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Windowizer</title>
+<style>
+	:root {
+		--bg: #f6f6f6;
+		--fg: #222;
+		--muted: #666;
+		--line: #d4d4d4;
+		--accent: #0a66c2;
+		--warn: #a15c00;
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0;
+		padding: 12px 14px;
+		background: var(--bg);
+		color: var(--fg);
+		font: 13px/1.35 -apple-system, "Segoe UI", Arial, sans-serif;
+	}
+	h2 {
+		margin: 14px 0 6px;
+		font-size: 11px;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: .04em;
+		color: var(--muted);
+	}
+	.gap { height: 10px; }
+	.row {
+		display: grid;
+		grid-template-columns: 1fr 140px;
+		align-items: center;
+		gap: 8px;
+		padding: 3px 0;
+	}
+	.row label { overflow: hidden; text-overflow: ellipsis; }
+	input[type=text], select {
+		width: 100%;
+		padding: 3px 5px;
+		border: 1px solid var(--line);
+		border-radius: 3px;
+		background: #fff;
+		font: inherit;
+	}
+	input[type=text]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+	.check { grid-template-columns: 1fr auto; }
+	.buttons { display: flex; gap: 6px; margin-top: 14px; }
+	.buttons button:first-child { margin-right: auto; }
+	button {
+		padding: 4px 12px;
+		border: 1px solid var(--line);
+		border-radius: 3px;
+		background: #fff;
+		font: inherit;
+		cursor: pointer;
+	}
+	button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+	button:disabled { opacity: .5; cursor: default; }
+	.style-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 3px 0; }
+	#stylehint { min-height: 1.3em; font-size: 12px; color: var(--warn); }
+</style>
+</head>
+<body>
+
+<div class="row"><label for="vpanes" data-text="Vertical panes"></label><input type="text" id="vpanes"></div>
+<div class="row"><label for="hpanes" data-text="Horizontal panes"></label><input type="text" id="hpanes"></div>
+
+<div class="gap"></div>
+<div class="row"><label for="framewidth" data-text="Frame width"></label><input type="text" id="framewidth"></div>
+<div class="row"><label for="framethickness" data-text="Frame thickness"></label><input type="text" id="framethickness"></div>
+<div class="row"><label for="frameinset" data-text="Frame inset"></label><input type="text" id="frameinset"></div>
+<div class="row"><label for="framematerial" data-text="Frame material"></label><select id="framematerial"></select></div>
+
+<div class="gap"></div>
+<div class="row"><label for="mullwidth" data-text="Mullion width"></label><input type="text" id="mullwidth"></div>
+<div class="row"><label for="mullheight" data-text="Mullion height"></label><input type="text" id="mullheight"></div>
+
+<div class="gap"></div>
+<div class="row"><label for="glassinset" data-text="Glass inset"></label><input type="text" id="glassinset"></div>
+<div class="row"><label for="glassthickness" data-text="Glass thickness"></label><input type="text" id="glassthickness"></div>
+<div class="row"><label for="glassmaterial" data-text="Glass material"></label><select id="glassmaterial"></select></div>
+
+<div class="gap"></div>
+<div class="row"><label for="maxwallthickness" data-text="Max wall thickness"></label><input type="text" id="maxwallthickness"></div>
+<div class="row check"><label for="makegroup" data-text="Make group"></label><input type="checkbox" id="makegroup"></div>
+<div class="row check"><label for="frontonly" data-text="Front side only"></label><input type="checkbox" id="frontonly"></div>
+
+<div class="buttons">
+	<button type="button" id="help" data-text="Help"></button>
+	<button type="button" id="done" data-text="Done"></button>
+	<button type="button" id="apply" class="primary" data-text="Apply"></button>
+</div>
+
+<h2 data-text="Styles"></h2>
+<div class="style-row">
+	<select id="stylelist"></select>
+	<button type="button" id="loadstyle" data-text="Load from style"></button>
+</div>
+<div class="style-row">
+	<input type="text" id="stylename">
+	<button type="button" id="savestyle" data-text="Save as style"></button>
+</div>
+<div id="stylehint"></div>
+
+<script>
+// Talks to smustard_Windowizer/dialog.rb. All text is set with textContent
+// and option values, never as HTML, so names with quotes are safe.
+var Windowizer = (function () {
+	var TEXT_FIELDS = ["vpanes", "hpanes", "framewidth", "framethickness", "frameinset",
+		"mullwidth", "mullheight", "glassinset", "glassthickness", "maxwallthickness"];
+	var text = {};
+	var materials = [];
+	var styleNames = [];
+
+	function $(id) { return document.getElementById(id); }
+	function t(key) { return text[key] || key; }
+
+	function fillMaterials(selectId, current) {
+		var select = $(selectId);
+		var names = materials.slice();
+		select.textContent = "";
+		if (current && names.indexOf(current) < 0) {
+			// Not in the model yet: Windowizer creates it on Apply.
+			var opt = new Option(current + " " + t("(new)"), current);
+			select.add(opt);
+		}
+		names.forEach(function (name) { select.add(new Option(name, name)); });
+		select.value = current || (names[0] || "");
+	}
+
+	function fillStyles(selected) {
+		var select = $("stylelist");
+		select.textContent = "";
+		styleNames.forEach(function (name) { select.add(new Option(name, name)); });
+		if (selected) select.value = selected;
+		$("loadstyle").disabled = styleNames.length === 0;
+		select.disabled = styleNames.length === 0;
+	}
+
+	function setValues(values) {
+		TEXT_FIELDS.forEach(function (id) {
+			if (values[id] !== undefined) $(id).value = values[id];
+		});
+		fillMaterials("framematerial", values.framematerial);
+		fillMaterials("glassmaterial", values.glassmaterial);
+		$("makegroup").checked = values.makegroup !== "No";
+		$("frontonly").checked = values.frontonly === "Yes";
+	}
+
+	// Same shape and strings as saved styles: id => string, "Yes"/"No".
+	function getValues() {
+		var values = {};
+		TEXT_FIELDS.forEach(function (id) { values[id] = $(id).value; });
+		values.framematerial = $("framematerial").value;
+		values.glassmaterial = $("glassmaterial").value;
+		values.makegroup = $("makegroup").checked ? "Yes" : "No";
+		values.frontonly = $("frontonly").checked ? "Yes" : "No";
+		return values;
+	}
+
+	function updateStyleHint() {
+		var name = $("stylename").value.trim();
+		$("stylehint").textContent = styleNames.indexOf(name) >= 0 ? t("A style with this name will be replaced.") : "";
+		$("savestyle").disabled = name === "";
+	}
+
+	function init(state) {
+		text = state.text || {};
+		materials = state.materials || [];
+		styleNames = state.styles || [];
+		document.querySelectorAll("[data-text]").forEach(function (el) {
+			el.textContent = t(el.getAttribute("data-text"));
+		});
+		$("stylename").placeholder = t("Style name");
+		setValues(state.values || {});
+		fillStyles();
+		updateStyleHint();
+	}
+
+	function setStyles(names, selected) {
+		styleNames = names;
+		fillStyles(selected);
+		$("stylename").value = "";
+		updateStyleHint();
+	}
+
+	function call(name) {
+		var args = Array.prototype.slice.call(arguments, 1);
+		if (window.sketchup && sketchup[name]) sketchup[name].apply(sketchup, args);
+		else console.log("sketchup." + name, args);   // opened outside SketchUp
+	}
+
+	document.addEventListener("DOMContentLoaded", function () {
+		$("apply").addEventListener("click", function () { call("apply", getValues()); });
+		$("done").addEventListener("click", function () { call("done"); });
+		$("help").addEventListener("click", function () { call("help"); });
+		$("loadstyle").addEventListener("click", function () {
+			if ($("stylelist").value) call("loadStyle", $("stylelist").value);
+		});
+		$("savestyle").addEventListener("click", function () {
+			var name = $("stylename").value.trim();
+			if (name) call("saveStyle", name, getValues());
+		});
+		$("stylename").addEventListener("input", updateStyleHint);
+		TEXT_FIELDS.forEach(function (id) {
+			$(id).addEventListener("keydown", function (e) {
+				if (e.key === "Enter") call("apply", getValues());
+			});
+		});
+		call("ready");
+	});
+
+	return { init: init, setValues: setValues, setStyles: setStyles, getValues: getValues };
+})();
+</script>
+</body>
+</html>

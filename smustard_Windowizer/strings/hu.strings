@@ -1,0 +1,21 @@
+// Windowizer dialog text: hu
+// Format: "English text" = "translation";  Missing lines show in English.
+
+"Vertical panes" = "vízszintes osztás";
+"Horizontal panes" = "függoleges osztás";
+"Frame width" = "keret szélessége";
+"Frame thickness" = "keret vastagsága";
+"Frame inset" = "káva mélysége";
+"Frame material" = "keret anyaga";
+"Mullion width" = "osztás szélessége";
+"Mullion height" = "osztás magassága";
+"Glass inset" = "üveg bemélyedése";
+"Glass thickness" = "üveg vastagsága";
+"Glass material" = "üveg anyaga";
+"Max wall thickness" = "maximális falvastagság";
+"Make group" = "készítsen \"Group\"-ot";
+"Apply" = "alkalmaz";
+"Done" = "kész";
+"Help" = "segítség";
+"Save as style" = "mentse";
+"Load from style" = "töltse be";

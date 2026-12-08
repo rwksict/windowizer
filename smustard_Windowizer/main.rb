@@ -1,6 +1,6 @@
 # Copyright 2004-2026 Rick Wilson
 #
-# Loads Windowizer and adds its menu items. Called by ../smustard_windowizer.rb
+# Loads Windowizer and adds its menu items. Called by ../smustard_Windowizer.rb
 # when the extension is enabled.
 
 require 'sketchup.rb'
@@ -8,6 +8,7 @@ require 'sketchup.rb'
 Sketchup.require File.join(__dir__, 'helpers')
 Sketchup.require File.join(__dir__, 'window_maker')
 Sketchup.require File.join(__dir__, 'style_manager')
+Sketchup.require File.join(__dir__, 'dialog')
 
 module Smustard
 module Windowizer

@@ -1,0 +1,21 @@
+// Windowizer dialog text: pt-BR
+// Format: "English text" = "translation";  Missing lines show in English.
+
+"Vertical panes" = "painéis verticais";
+"Horizontal panes" = "painéis horizontais";
+"Frame width" = "largura do marco";
+"Frame thickness" = "espessura do marco";
+"Frame inset" = "posição do marco na parede";
+"Frame material" = "material do marco";
+"Mullion width" = "largura do montante";
+"Mullion height" = "altura do montante";
+"Glass inset" = "posição do vidro no marco";
+"Glass thickness" = "espessura do vidro";
+"Glass material" = "tipo de vidro";
+"Max wall thickness" = "máxima espessura do vidro";
+"Make group" = "criar grupo";
+"Apply" = "aplicar";
+"Done" = "concluído";
+"Help" = "ajuda";
+"Save as style" = "salvar como estilo";
+"Load from style" = "carregar estilo";
