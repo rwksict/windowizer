@@ -7,8 +7,8 @@ A SketchUp extension that makes storefront windows from selected faces.
 Copy these into your SketchUp `Plugins` folder:
 
 ```
-windowizer.rb
-windowizer/
+smustard_windowizer.rb
+smustard_windowizer/
 ```
 
 Then restart SketchUp. Windowizer appears under **Extensions** (or **Plugins**) and in the right-click menu when a face is selected, and can be turned on or off in **Extension Manager**.

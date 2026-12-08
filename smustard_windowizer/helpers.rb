@@ -5,7 +5,7 @@
 # arraysum.rb, array_to.rb, getMaterials.rb). Changing shared classes can
 # break other extensions, so they now live in this module instead.
 
-module RickWilson
+module Smustard
 module Windowizer
 module Helpers
 
@@ -47,4 +47,4 @@ module Helpers
 
 end # module Helpers
 end # module Windowizer
-end # module RickWilson
+end # module Smustard

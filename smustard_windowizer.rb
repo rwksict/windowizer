@@ -9,7 +9,7 @@
 require 'sketchup.rb'
 require 'extensions.rb'
 
-module RickWilson
+module Smustard
 module Windowizer
 
 	PLUGIN_ID   = File.basename(__FILE__, '.rb')
@@ -27,4 +27,4 @@ module Windowizer
 	end
 
 end # module Windowizer
-end # module RickWilson
+end # module Smustard

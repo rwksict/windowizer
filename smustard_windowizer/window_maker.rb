@@ -66,7 +66,7 @@ To Do List:
 require 'sketchup.rb'
 
 
-module RickWilson
+module Smustard
 module Windowizer
 
 class WindowMaker
@@ -875,4 +875,4 @@ end
 end # class WindowMaker
 
 end # module Windowizer
-end # module RickWilson
+end # module Smustard

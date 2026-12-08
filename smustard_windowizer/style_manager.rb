@@ -18,7 +18,7 @@ History:
 require 'sketchup.rb'
 
 
-module RickWilson
+module Smustard
 module Windowizer
 
 class WindowMaker
@@ -115,4 +115,4 @@ class WindowMaker
 end
 
 end # module Windowizer
-end # module RickWilson
+end # module Smustard
