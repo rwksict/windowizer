@@ -46,6 +46,68 @@ module Windowizer
 
 
 
+	# Keeps the dialog's material lists current while it is open. One
+	# observer watches the active model's materials; an app observer moves
+	# it when the user switches, opens or creates a model (Mac can have
+	# several open). The observer only schedules a refresh: it never changes
+	# the model, which is what made observers crash-prone in old SketchUp.
+	class MaterialWatcher < Sketchup::MaterialsObserver
+
+		def initialize(on_change)
+			@on_change = on_change
+			@model = nil
+			@pending = false
+			@app_observer = AppWatcher.new(self)
+		end
+
+		def start
+			Sketchup.add_observer(@app_observer)
+			watch(Sketchup.active_model)
+		end
+
+		def stop
+			Sketchup.remove_observer(@app_observer)
+			unwatch
+		end
+
+		def watch(model)
+			unwatch
+			@model = model
+			@model.materials.add_observer(self) if @model
+			changed
+		end
+
+		def unwatch
+			@model.materials.remove_observer(self) if @model && @model.valid?
+			@model = nil
+		end
+
+		def onMaterialAdd(_materials, _material);    changed; end
+		def onMaterialRemove(_materials, _material); changed; end
+		def onMaterialChange(_materials, _material); changed; end   # renames
+
+		# Many events can arrive together (importing a model with 200
+		# materials); refresh once, after they settle.
+		def changed
+			return if @pending
+			@pending = true
+			UI.start_timer(0.1, false) do
+				@pending = false
+				@on_change.call
+			end
+		end
+
+		class AppWatcher < Sketchup::AppObserver
+			def initialize(watcher); @watcher = watcher; end
+			def onActivateModel(model); @watcher.watch(model); end
+			def onNewModel(model);      @watcher.watch(model); end
+			def onOpenModel(model);     @watcher.watch(model); end
+		end
+
+	end # class MaterialWatcher
+
+
+
 	class WindowMaker
 
 		# Text the page shows. Keys are the English text; the page looks
@@ -97,7 +159,16 @@ module Windowizer
 			)
 			@@dialog.set_file(File.join(__dir__, 'html', 'dialog.html'))
 			add_callbacks(@@dialog)
+
+			dialog = @@dialog
+			watcher = MaterialWatcher.new(lambda {
+				next unless dialog.visible?
+				names = Helpers.material_names(Sketchup.active_model)
+				dialog.execute_script("Windowizer.setMaterials(#{names.to_json})")
+			})
+			@@dialog.set_on_closed { watcher.stop }
 			@@dialog.show
+			watcher.start
 		end
 
 
