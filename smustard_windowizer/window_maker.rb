@@ -13,6 +13,10 @@ Usage :         select faces, set preferences,
 Date :          2008-10-24
 Type :		tool
 History:
+	4.1.1 (2026/12/08)	- checks all dialog values before building, with one message
+								- creates FrameColor/GlassColor when missing
+								- works on faces inside open groups; ignores hidden geometry
+								- asks once about faces with holes
 	4.1.0 (2026/12/08)	- packaged as a SketchupExtension (Extension Manager), code in one module
 								- no longer changes Ruby's Array or SketchUp's Face/Curve classes
 	4.004 (2026/12/08)	- runs on SketchUp 2024+ (Ruby 3.2): removed Fixnum checks
@@ -210,28 +214,45 @@ class WindowMaker
 		@values = {}
 		@@idset.each {|id| @values[id] = @dlg.get_element_value(id)}
 
-		@vpanes = @values["vpanes"]
-		@hpanes = @values["hpanes"]
+		# CHECK EVERY VALUE BEFORE CHANGING THE MODEL
 
-		@framewidth = @values["framewidth"].to_l
-#		@frameheight = @values["frameheight"].to_l
-		@framethickness = @values["framethickness"].to_l
-		@frameinset = @values["frameinset"].to_l
+		errors = []
+
+		@vpanes = @values["vpanes"].to_s.strip
+		@hpanes = @values["hpanes"].to_s.strip
+		errors << "vertical panes: #{pane_error(@vpanes)}" if pane_error(@vpanes)
+		errors << "horizontal panes: #{pane_error(@hpanes)}" if pane_error(@hpanes)
+
+		lengths = {}
+		%w(framewidth framethickness frameinset mullwidth mullheight glassinset glassthickness maxwallthickness).each do |id|
+			lengths[id] = parse_length(@values[id])
+			errors << "#{LABELS[id]}: \"#{@values[id]}\" is not a length" unless lengths[id]
+		end
+		%w(framewidth framethickness mullwidth mullheight glassthickness).each do |id|
+			errors << "#{LABELS[id]} can't be negative" if lengths[id] && lengths[id] < 0
+		end
+		if lengths["maxwallthickness"] && lengths["maxwallthickness"] <= 0
+			errors << "#{LABELS["maxwallthickness"]} must be more than zero"
+		end
+
+		unless errors.empty?
+			UI.messagebox("Please fix these values:\n\n" + errors.join("\n"))
+			return
+		end
+
+		@framewidth = lengths["framewidth"]
+		@framethickness = lengths["framethickness"]
+		@frameinset = lengths["frameinset"]
 		@framematerial = @values["framematerial"]
 
-		@mullwidth = @values["mullwidth"].to_l
-		@mullheight = @values["mullheight"].to_l
-#		@mullthickness = @values["mullthickness"].to_l
+		@mullwidth = lengths["mullwidth"]
+		@mullheight = lengths["mullheight"]
 
-		@glassinset = @values["glassinset"].to_l
-		@glassthickness = @values["glassthickness"].to_l
+		@glassinset = lengths["glassinset"]
+		@glassthickness = lengths["glassthickness"]
 		@glassmaterial = @values["glassmaterial"]
 
-begin
-		@maxwallthickness = @values["maxwallthickness"].to_l
-rescue
-		@maxwallthickness = @values["maxwallthickness"].to_f.to_l
-end
+		@maxwallthickness = lengths["maxwallthickness"]
 		@@maxwallthickness = @maxwallthickness
 		@makegroup = @values["makegroup"]
 		@frontonly = @values["frontonly"]
@@ -244,6 +265,15 @@ end
 			# Collect the faces first: create_window erases and pushpulls
 			# geometry, which changes the selection while we loop over it.
 			faces = @sel.grep(Sketchup::Face)
+			return if faces.empty?
+
+			# Ask once, up front, instead of once per face mid-operation.
+			holed = faces.count { |f| f.loops.length > 1 }
+			if holed > 0
+				msg = (holed == 1 ? "1 face has holes" : "#{holed} faces have holes") +
+					" (inner loops), which will be ignored. Continue?"
+				return if UI.messagebox(msg, MB_OKCANCEL) == IDCANCEL
+			end
 
 			@model.start_operation("Windowizer4", true)
 			begin
@@ -410,9 +440,7 @@ end
 
 		# CHECK FOR MULTIPLE LOOPS
 
-		if face.loops.length > 1
-			return if UI.messagebox("Face has inner faces which will be ignored", MB_OKCANCEL)==2
-		end
+		# (Faces with inner loops are confirmed once in apply.)
 
 		# COLLECT THE POINTS OF THE FACE, OMITTING COLLINEAR POINTS
 
@@ -451,7 +479,16 @@ end
 
 		vpt = Geom::Point3d.new([xx,yy,zz])
 
-		rpt,rv1 = @model.raytest([vpt,v1])
+		# The average of the corners can fall outside an L- or U-shaped face.
+		# If it does, use the centre of one of the face's triangles instead.
+		unless face.classify_point(vpt) == Sketchup::Face::PointInside
+			mesh = face.mesh(0)
+			tri = mesh.polygon_points_at(1)
+			vpt = Geom::Point3d.new(
+				tri.map(&:x).sum / 3.0, tri.map(&:y).sum / 3.0, tri.map(&:z).sum / 3.0)
+		end
+
+		rpt,rv1 = raytest_local(vpt,v1)
 #		puts "rpt: #{rpt}\trv1: #{rv1}"
 
 		# CHECK FACE FOR A BOUNDING FACE ON AT LEAST TWO EDGES
@@ -475,7 +512,7 @@ end
 						face.pushpull(-dist)
 					else
 						face.pushpull(-(@framethickness+@frameinset))
-						rpt,rv1 = @model.raytest([vpt,v1])
+						rpt,rv1 = raytest_local(vpt,v1)
 						if rpt && rv1
 							rv1.each do |rventity|
 								if (vpt.distance(rpt) <= (@framethickness+@frameinset) && rventity.is_a?(Sketchup::Face))
@@ -488,7 +525,7 @@ end
 				else
 #					puts "no intersected geometry\nrpt: #{rpt}\trv1: #{rv1}"
 					face.pushpull(-(@framethickness+@frameinset))
-					rpt,rv1 = @model.raytest([vpt,v1])
+					rpt,rv1 = raytest_local(vpt,v1)
 					if rpt && rv1
 						rv1.each do |rventity|
 							if (vpt.distance(rpt) <= @frameinset && rventity.is_a?(Sketchup::Face))
@@ -501,7 +538,7 @@ end
 			else
 #				puts "===== FRONT ONLY ====="
 				face.pushpull(-@frameinset)
-				rpt,rv1 = @model.raytest([vpt,v1])
+				rpt,rv1 = raytest_local(vpt,v1)
 #				puts "rpt: #{rpt}\trv1: #{rv1}"
 				if rpt && rv1
 					rv1.each do |rventity|
@@ -730,8 +767,8 @@ end
 			(face = @panes.entities.add_face(pane.collect{|p| p.transform(v1)})).reverse! unless (@glassthickness == 0 || @frontonly == "Yes")
 		end
 
-		@panes.material = @model.materials[@glassmaterial] if @glassmaterial
-		@frame.material = @model.materials[@framematerial] if @framematerial
+		@panes.material = ensure_material(@glassmaterial, :glass)
+		@frame.material = ensure_material(@framematerial, :frame)
 		@panes.explode
 
 		@frame.explode if @makegroup=="No"
@@ -744,7 +781,7 @@ end
 			cols = hp.length
 			unit = ((dx - ((cols - 1) * @mullwidth)) / hp.sum)
 			hp.each_with_index do |col,i|
-				width = col.to_i.abs * unit
+				width = col.abs * unit	# proportions can be decimals (1.5,1)
 				panepoints = [Geom::Point3d.new(x,@ybottom,0),Geom::Point3d.new(x+width,@ybottom,0),Geom::Point3d.new(x+width,@ytop,0),Geom::Point3d.new(x,@ytop,0)]
 				@igpoints << panepoints.collect{|pt| pt.transform(fromwcs)}
 				x += (width + @mullwidth)
@@ -757,6 +794,73 @@ end
 				@igpoints << panepoints.collect{|pt| pt.transform(fromwcs)}
 				x += width + @mullwidth
 			end
+		end
+	end
+
+
+
+	# Raytest from a point in the active editing context. Since SketchUp 2020,
+	# positions inside an open group are local, but Model#raytest works in
+	# model coordinates, so convert there and back. Hidden geometry is ignored.
+	# Returns [hit_point_local, path] or nil.
+	def raytest_local(point, direction)
+		t = @model.edit_transform
+		hit = @model.raytest([point.transform(t), direction.transform(t)], true)
+		return nil unless hit
+		[hit[0].transform(t.inverse), hit[1]]
+	end
+
+
+
+	DEFAULT_MATERIALS = {
+		:frame => { :name => "FrameColor", :color => [90, 90, 90], :alpha => 1.0 },
+		:glass => { :name => "GlassColor", :color => [150, 195, 215], :alpha => 0.35 }
+	}
+
+	# Returns the named material, creating it if the model doesn't have it.
+	# A blank name (no material picked) uses FrameColor or GlassColor.
+	def ensure_material(name, kind)
+		defaults = DEFAULT_MATERIALS[kind]
+		name = defaults[:name] if name.nil? || name.to_s.strip.empty?
+		material = @model.materials[name]
+		return material if material
+		material = @model.materials.add(name)
+		material.color = Sketchup::Color.new(*defaults[:color])
+		material.alpha = defaults[:alpha]
+		material
+	end
+
+
+
+	LABELS = {
+		"framewidth" => "frame width", "framethickness" => "frame thickness",
+		"frameinset" => "frame inset", "mullwidth" => "mullion width",
+		"mullheight" => "mullion height", "glassinset" => "glass inset",
+		"glassthickness" => "glass thickness", "maxwallthickness" => "max wall thickness"
+	}
+
+	# Parses a length typed in the dialog ("2", "2\"", "50mm", "1' 4\"").
+	# A bare number uses the model's units. Returns a Length or nil.
+	def parse_length(text)
+		text = text.to_s.strip
+		return nil if text.empty?
+		text.to_l
+	rescue ArgumentError
+		Float(text).to_l rescue nil
+	end
+
+
+
+	# Pane counts are a whole number ("3") or proportions ("1,2,1").
+	# Returns an error message, or nil if the value is fine.
+	def pane_error(text)
+		if text.include?(",")
+			parts = text.split(",").map(&:strip)
+			bad = parts.find { |part| !(Float(part) rescue false) || Float(part) <= 0 }
+			bad ? "\"#{bad}\" is not a positive number" : nil
+		else
+			n = Integer(text, 10) rescue nil
+			(n && n >= 1) ? nil : "use a whole number of 1 or more, or proportions like 1,2,1"
 		end
 	end
 
