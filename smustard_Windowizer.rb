@@ -14,7 +14,7 @@ module Windowizer
 
 	PLUGIN_ID   = File.basename(__FILE__, '.rb')
 	PLUGIN_DIR  = File.join(File.dirname(__FILE__), PLUGIN_ID)
-	VERSION     = '4.4.0'
+	VERSION     = '4.4.1'
 
 	unless file_loaded?(__FILE__)
 		EXTENSION = SketchupExtension.new('Windowizer', File.join(PLUGIN_DIR, 'main'))

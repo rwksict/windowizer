@@ -103,6 +103,7 @@
 <div class="row"><label for="maxwallthickness" data-text="Max wall thickness"></label><input type="text" id="maxwallthickness"></div>
 <div class="row check"><label for="makegroup" data-text="Make group"></label><input type="checkbox" id="makegroup"></div>
 <div class="row check"><label for="frontonly" data-text="Front side only"></label><input type="checkbox" id="frontonly"></div>
+<div class="row check"><label for="joincorners" data-text="Join corners"></label><input type="checkbox" id="joincorners"></div>
 
 <div class="buttons">
 	<button type="button" id="help" data-text="Help"></button>
@@ -130,7 +131,7 @@ var Windowizer = (function () {
 	var text = {};
 	var materials = [];
 	var styleNames = [];
-	var LOCKED_IN_EDIT = ["frameinset", "frontonly"];
+	var LOCKED_IN_EDIT = ["frameinset", "frontonly", "joincorners"];
 	var tab = "new";
 	var working = null;        // New-tab values, kept while editing
 	var lastEdit = null;       // last Edit context from SketchUp
@@ -169,6 +170,7 @@ var Windowizer = (function () {
 		fillMaterials("glassmaterial", values.glassmaterial);
 		$("makegroup").checked = values.makegroup !== "No";
 		$("frontonly").checked = values.frontonly === "Yes";
+		$("joincorners").checked = values.joincorners !== "No";
 	}
 
 	// Same shape and strings as saved styles: id => string, "Yes"/"No".
@@ -179,6 +181,7 @@ var Windowizer = (function () {
 		values.glassmaterial = $("glassmaterial").value;
 		values.makegroup = $("makegroup").checked ? "Yes" : "No";
 		values.frontonly = $("frontonly").checked ? "Yes" : "No";
+		values.joincorners = $("joincorners").checked ? "Yes" : "No";
 		return values;
 	}
 
@@ -199,7 +202,7 @@ var Windowizer = (function () {
 	function lock(on) {
 		LOCKED_IN_EDIT.forEach(function (id) {
 			$(id).disabled = on;
-			$(id).title = on ? t("Frame inset and Front side only can't change while editing; they set the wall opening.") : "";
+			$(id).title = on ? t("Frame inset, Front side only and Join corners can't change while editing; they set the wall opening.") : "";
 		});
 	}
 
@@ -264,7 +267,7 @@ var Windowizer = (function () {
 	// the window's own values.
 	function styleLoaded(name, values) {
 		var keep = {};
-		if (tab === "edit") LOCKED_IN_EDIT.forEach(function (id) { keep[id] = id === "frontonly" ? ($(id).checked ? "Yes" : "No") : $(id).value; });
+		if (tab === "edit") LOCKED_IN_EDIT.forEach(function (id) { keep[id] = $(id).type === "checkbox" ? ($(id).checked ? "Yes" : "No") : $(id).value; });
 		setValues(Object.assign({}, values, keep));
 		styleSource = { name: name, values: JSON.stringify(getValues()) };
 	}

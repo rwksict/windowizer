@@ -163,7 +163,7 @@ module Windowizer
 			"Vertical panes", "Horizontal panes", "Frame width", "Frame thickness",
 			"Frame inset", "Frame material", "Mullion width", "Mullion height",
 			"Glass inset", "Glass thickness", "Glass material", "Max wall thickness",
-			"Make group", "Front side only", "Apply", "Done", "Help",
+			"Make group", "Front side only", "Join corners", "Apply", "Done", "Help",
 			"Save as style", "Load from style", "Styles", "Style name",
 			"Select one or more faces first.",
 			"A style with this name will be replaced.",
@@ -173,7 +173,7 @@ module Windowizer
 			"Editing one window. Apply rebuilds it.",
 			"Editing several windows at once is coming in Windowizer 5. Select one window.",
 			"Windowizer 3 window. Right-click it and choose Convert Windowizer 3 Window to rebuild it.",
-			"Frame inset and Front side only can't change while editing; they set the wall opening.",
+			"Frame inset, Front side only and Join corners can't change while editing; they set the wall opening.",
 			"Style:"
 		]
 
@@ -187,14 +187,18 @@ module Windowizer
 			Glass inset: how far the glass sits back from the frame face.
 			Max wall thickness: walls thinner than this are cut through.
 			Front side only: build only the outer half (no cut through).
+			Join corners: selected faces that meet at a corner make one
+			corner window. Faces joined by soft or smooth edges (a curved
+			wall) always make one window. Where faces meet, each gets half a
+			mullion.
 
 			Lengths use the model's units unless you type a unit (2", 50mm).
 			Styles are saved in the model.
 
 			Edit tab: select a window (made with Windowizer 4.4 or later) and
-			the dialog shows its settings; Apply rebuilds it. Frame inset and
-			Front side only are locked there, because they set the wall
-			opening. Select faces (or switch to New) to get your own values
+			the dialog shows its settings; Apply rebuilds it. Frame inset,
+			Front side only and Join corners are locked there, because they
+			set the wall opening. Select faces (or switch to New) to get your own values
 			back.
 
 			Paint tool: Alt-click (Command on Mac) a window to pick up its
@@ -348,7 +352,7 @@ module Windowizer
 		def default_values
 			values_hash([@@vpanes, @@hpanes, @@framewidth, @@framethickness, @@frameinset,
 				@@framematerial, @@mullwidth, @@mullheight, @@glassinset, @@glassthickness,
-				@@glassmaterial, @@maxwallthickness, @@makegroup, @@frontonly])
+				@@glassmaterial, @@maxwallthickness, @@makegroup, @@frontonly, @@joincorners])
 		end
 
 
