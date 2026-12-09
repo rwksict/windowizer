@@ -229,7 +229,8 @@ module Windowizer
 			[custom], and picking [custom] brings back your own values. Change a styled window and
 			Apply asks whether to change the style for all its windows, or
 			just this one (it gets its own copy of the style, like
-			"Storefront A#01"). With no window selected, pick a style on the
+			"Storefront A#01"). If no other window uses the style, Apply
+			just updates it. With no window selected, pick a style on the
 			Edit tab to change it: Save and Apply rebuilds its windows, and
 			Save as... makes a new style. Right-click a window for Make
 			Unique and Select Same Style.
@@ -584,8 +585,8 @@ module Windowizer
 
 
 
-		# Edit tab, Apply on one window. A window that follows a style and
-		# now has different values asks whether to change the style for all
+		# Edit tab, Apply on one window. A window that follows a style (used
+		# by other windows too) and now has different values asks whether to change the style for all
 		# its windows or make this one unique. style_id is the style the page
 		# says the values still match ("" when they were changed).
 		def edit_window_apply(window, values, style_id)
@@ -593,6 +594,13 @@ module Windowizer
 			return rebuild_window(window, values, style_id) unless style && style_id.empty?
 
 			count = WindowData.windows_with_style(style, @model).length
+			# Only this window uses the style (a fresh Basic#01, say): no
+			# other window changes, so just update it. Saves a question on
+			# every Apply while tuning.
+			if count <= 1
+				return nil unless update_style(style, values)
+				return WindowData.find_all([window.holder]).first || WindowData.all_windows(@model).find { |w| w.id == window.id }
+			end
 			question = format(Strings["Change the style %{name}?\n\nYes: change the style and rebuild all %{count} windows that use it.\nNo: change just this window. It gets its own copy of the style, %{copy}."],
 				name: style.name, count: count, copy: StyleStore.unique_name(@model, style.name))
 			case UI.messagebox(question, MB_YESNOCANCEL)
