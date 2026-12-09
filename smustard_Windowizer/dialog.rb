@@ -185,7 +185,7 @@ module Windowizer
 			"Library folder", "Change...", "Use default", "Open folder", "(default)",
 			"Same name in model and library", "Show both", "Show the model's", "Show the library's",
 			"Import and export", "Export model styles...", "Import into library...",
-			"Editing a library style.", "%{count} styles in the library.",
+			"Editing a library style.", "Saving changes your library file, which every model can use. Models that already use this style keep their own copy.", "It came from your library. Saving changes this model only; Update library shares the change.", "Update library", "Save to library", "%{count} styles in the library.",
 			"No library file yet. It's made when you add a style."
 		]
 
@@ -236,7 +236,10 @@ module Windowizer
 
 			Library: Add to library keeps a style for every model. The
 			Style list shows the model's styles, then the library's; using
-			a library style copies it into the model. Delete style removes
+			a library style copies it into the model, and the model keeps
+			its own copy: Save and Apply changes only the model, and Update
+			library shares a change. A library style being edited shows in
+			purple, with Save to library. Delete style removes
 			the selected style (its windows keep their shape). The Settings
 			tab picks the library folder (a shared folder works), chooses
 			what to show when a model and the library both have a style of
@@ -399,23 +402,23 @@ module Windowizer
 			dialog.add_action_callback("styleSaveApply") do |_ctx, id, values|
 				bind_model
 				style = StyleStore.find(id, @model)
-				in_library = Library.find(id)
-				next unless style || in_library
-				# The model's copy first (it may need to rebuild windows), then
-				# the library's, so a No leaves both as they were.
-				if style
-					count = WindowData.windows_with_style(style, @model).length
-					if count > 0
-						question = format(Strings["Update the style %{name} and rebuild its %{count} windows?"], name: style.name, count: count)
-						next unless UI.messagebox(question, MB_YESNO) == IDYES
-					end
-					next unless update_style(style, values)
+				# A model style (even one that came from the library) changes
+				# only this model; Update library shares it. A style that's
+				# only in the library is saved there.
+				unless style
+					lib = Library.find(id)
+					next unless lib && load_values(values)
+					next unless library_action { Library.save(StyleStore::Style.new(id, lib.name, WindowData.settings_from_values(values))) }
+					style_loaded(dialog, Library.find(id))
+					next
 				end
-				if in_library
-					next unless load_values(values)
-					library_action { Library.save(StyleStore::Style.new(id, in_library.name, WindowData.settings_from_values(values))) }
+				count = WindowData.windows_with_style(style, @model).length
+				if count > 0
+					question = format(Strings["Update the style %{name} and rebuild its %{count} windows?"], name: style.name, count: count)
+					next unless UI.messagebox(question, MB_YESNO) == IDYES
 				end
-				style_loaded(dialog, StyleStore.find(id, @model) || Library.find(id))
+				next unless update_style(style, values)
+				style_loaded(dialog, StyleStore.find(style.id, @model))
 			end
 
 			# Edit tab with no window: Save as... always asks for a new name.
@@ -460,7 +463,10 @@ module Windowizer
 				bind_model
 				style = StyleStore.find(id, @model)
 				next unless style
-				if Library.all.any? { |s| s.name == style.name && s.id != style.id }
+				if (old = Library.find(style.id))
+					next if Library.same?(old, style)
+					next unless UI.messagebox(format(Strings["Replace the library's %{name} with this model's version? Other models that use it keep their own copy."], name: old.name), MB_YESNO) == IDYES
+				elsif Library.all.any? { |s| s.name == style.name && s.id != style.id }
 					next unless UI.messagebox(format(Strings["Your library already has a different style named %{name}. Add this one too?"], name: style.name), MB_YESNO) == IDYES
 				end
 				next unless library_action { Library.save(style) }
@@ -602,7 +608,9 @@ module Windowizer
 
 		def style_info(style)
 			in_model = StyleStore.find(style.id, @model)
+			lib = in_model ? Library.find(style.id) : nil
 			{ id: style.id, name: style.name, scope: in_model ? "model" : "library",
+			  in_library: !!lib, library_differs: !!lib && !Library.same?(lib, in_model),
 			  count: in_model ? WindowData.windows_with_style(style, @model).length : 0 }
 		end
 
@@ -630,7 +638,12 @@ module Windowizer
 					UI.messagebox(format(Strings["This model has a style with the same name as one in your library (%{name}). They can be different, like \"Main Entrance\" on two projects, so both are listed, under In this model and Library. The Settings tab can show just one of them."], name: same.first))
 				end
 			end
-			model.map { |s| { id: s.id, name: s.name, scope: "model", in_library: lib_ids.include?(s.id) } } +
+			lib_by_id = Hash[Library.all.map { |s| [s.id, s] }] rescue {}
+			model.map do |s|
+				lib = lib_by_id[s.id]
+				{ id: s.id, name: s.name, scope: "model", in_library: !!lib,
+				  library_differs: !!lib && !Library.same?(lib, s) }
+			end +
 				library.map { |s| { id: s.id, name: s.name, scope: "library" } }
 		end
 

@@ -90,6 +90,12 @@ module Library
 		raise Problem, "Windowizer couldn't read #{file}:\n#{e.message}"
 	end
 
+	# Same name and every setting (cut settings included: a library style
+	# carries them all).
+	def self.same?(a, b)
+		a.name == b.name && JSON.parse(a.settings.to_json) == JSON.parse(b.settings.to_json)
+	end
+
 	# ---- writing ----------------------------------------------------------
 
 	# Writes styles to a file in the library format. Writes a temporary

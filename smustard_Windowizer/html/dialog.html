@@ -87,6 +87,11 @@
 	.info.warn { color: var(--warn); }
 	body.styleedit #stylebuttons { display: flex; }
 	body.styleedit #mainbuttons { display: none; }
+	/* Editing a library style: a different color, because saving changes
+	   the library file every model can use, not this model. */
+	body.libraryedit, body.libraryedit .tabs button.on { background: #efe9f8; }
+	body.libraryedit #contextnote { background: #e2d6f4; border-color: #a58bd6; }
+	body.libraryedit #stylesaveapply { background: #6a3fb5; border-color: #6a3fb5; }
 </style>
 </head>
 <body>
@@ -242,7 +247,8 @@ var Windowizer = (function () {
 
 	function updateStyleButtons() {
 		var s = styleById($("stylelist").value);
-		$("addtolibrary").disabled = !s || (s.scope || "model") !== "model" || s.in_library;
+		$("addtolibrary").textContent = t(s && s.in_library ? "Update library" : "Add to library");
+		$("addtolibrary").disabled = !s || (s.scope || "model") !== "model" || (s.in_library && !s.library_differs);
 		$("deletestyle").disabled = !s;
 	}
 
@@ -328,7 +334,10 @@ var Windowizer = (function () {
 
 	function setStyleEdit(style) {
 		styleEdit = style;
+		var library = !!style && style.scope === "library";
 		document.body.classList.toggle("styleedit", !!style);
+		document.body.classList.toggle("libraryedit", library);
+		$("stylesaveapply").textContent = t(library ? "Save to library" : "Save and Apply");
 	}
 
 	function lock(on) {
@@ -464,7 +473,8 @@ var Windowizer = (function () {
 		if (tab === "edit" && !editingWindow()) {
 			setStyleEdit(style);
 			lock(false);
-			note(t(style.scope === "library" ? "Editing a library style." : "Editing a style."), style.scope === "library" ? null : style);
+			if (style.scope === "library") note(t("Editing a library style.") + "\n" + t("Saving changes your library file, which every model can use. Models that already use this style keep their own copy."));
+			else note(t("Editing a style.") + (style.in_library ? "\n" + t("It came from your library. Saving changes this model only; Update library shares the change.") : ""), style);
 		}
 	}
 
