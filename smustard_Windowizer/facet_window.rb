@@ -175,8 +175,8 @@ class WindowMaker
 	# window group) and stores data on it. Also used by Edit. Leaves @frame
 	# set to the window group (or the first facet's frame when ungrouped).
 	def build_facet_window(facets, bounded, data)
-		# A size rule in Horizontal panes (<60", 24",*) re-divides a run
-		# along its profile: each new chord gets one column of panes.
+		# On a curved run, Horizontal panes divides the whole run along its
+		# profile: each new chord gets one column of panes.
 		hrule = @hrule
 		chords = resample_run(facets)
 		if chords
@@ -217,17 +217,21 @@ class WindowMaker
 
 
 
-	# Re-divides a run of facets along the wall (Rick's PathCopy idea):
-	# the run's bottom and top edges are walked as one profile, the
-	# Horizontal panes rule is applied to its whole length, and each
-	# division becomes a new flat facet (a chord) with one pane column. The
-	# run's two ends stay where they are. Returns the new facets, or nil
-	# when the rule is a count or proportions (per-facet, as in 4.4.1) or
-	# the facets aren't a single row of four-sided faces side by side.
+	# Re-divides a curved run of facets along the wall (Rick's PathCopy
+	# idea): the run's bottom and top edges are walked as one profile, the
+	# Horizontal panes rule (any kind: 8 makes 8 segments) is applied to
+	# its whole length, and each division becomes a new flat facet (a
+	# chord) with one pane column. The run's two ends stay where they are.
+	# Returns the new facets, or nil (per-facet layout) when the facets
+	# aren't a single row of four-sided faces side by side, or the run
+	# turns a corner (a chord would cut across it).
+	CORNER = 45.0 * Math::PI / 180
+
 	def resample_run(facets)
-		return nil unless @hrule && [:max, :mixed].include?(@hrule.kind)
+		return nil unless @hrule
 		sides = run_sides(facets)
 		return nil unless sides
+		return nil if sides.each_cons(2).any? { |a, b| a[2].angle_between(b[2]) >= CORNER }
 
 		# Arc length along the bottom of the run.
 		dist = [0.0]

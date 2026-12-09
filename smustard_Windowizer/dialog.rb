@@ -193,10 +193,10 @@ module Windowizer
 			  <60"       equal panes, as few as possible, none over 60"
 			  24",60",*  sizes from the outer edge to mullion centerlines;
 			             * takes what's left (24",1,2 splits it 1:2)
-			On a curved wall, a size rule in Horizontal panes (<60" or
-			24",*) re-divides the whole run along its profile into new
-			flat segments, one column of panes each. Counts and
-			proportions are worked out for each face.
+			On a curved wall, Horizontal panes divides the whole run along
+			its profile into new flat segments, one column of panes each
+			(8 makes 8 segments). Flat faces and corners are worked out
+			face by face.
 			Frame width: the frame's face width. Frame thickness: its depth.
 			Frame inset: how far the frame sits back from the wall face.
 			Mullion width / height: the bars between panes.
