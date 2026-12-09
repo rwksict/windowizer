@@ -37,6 +37,30 @@ module Helpers
 		result
 	end
 
+	# Offsets each edge of a flat closed polygon inward by its own width
+	# (widths[i] is for the edge from points[i] to points[i + 1]) and returns
+	# the corners where the offset edges meet. normal is the polygon's
+	# plane normal; the loop can run either way around it.
+	def self.offset_edges(points, widths, normal)
+		count = points.length
+		normal = normal.normalize
+		turn = 0.0
+		(1...count - 1).each do |i|
+			turn += (points[i] - points[0]).cross(points[i + 1] - points[0]).dot(normal)
+		end
+		lines = points.each_index.map do |i|
+			a = points[i]
+			dir = (points[(i + 1) % count] - a).normalize
+			inward = normal.cross(dir)
+			inward.reverse! if turn < 0
+			width = widths[i].to_f
+			[width == 0 ? Geom::Point3d.new(a.x, a.y, a.z) : a + Geom::Vector3d.new(inward.x * width, inward.y * width, inward.z * width), dir]
+		end
+		lines.each_index.map do |i|
+			Geom.intersect_line_line(lines[i - 1], lines[i]) || lines[i][0]
+		end
+	end
+
 	# Sorted names of the materials in the model.
 	#
 	# Formerly getMaterials, which joined the names with "|" (and broke on

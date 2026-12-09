@@ -85,7 +85,7 @@ module Windowizer
 class WindowMaker
 
 #	@@idset = %w(vpanes hpanes framewidth frameheight framethickness frameinset framematerial mullwidth mullheight mullthickness glassinset glassthickness glassmaterial)
-	@@idset = %w(vpanes hpanes framewidth framethickness frameinset framematerial mullwidth mullheight glassinset glassthickness glassmaterial maxwallthickness makegroup frontonly)
+	@@idset = %w(vpanes hpanes framewidth framethickness frameinset framematerial mullwidth mullheight glassinset glassthickness glassmaterial maxwallthickness makegroup frontonly joincorners)
 
 	@@vpanes = 2
 	@@hpanes = 2
@@ -108,6 +108,10 @@ class WindowMaker
 	@@makegroup = "Yes"
 
 	@@frontonly = "No"
+
+	# Join selected faces that meet at a corner into one window. (Faces
+	# joined by soft or smooth edges, like a curved wall, always join.)
+	@@joincorners = "Yes"
 
 	@@styles = {} unless defined?(@@styles)
 
@@ -215,6 +219,7 @@ class WindowMaker
 
 		@makegroup = "Yes" unless @makegroup=="No"
 		@frontonly = "No" unless @frontonly=="Yes"
+		@joincorners = (@values["joincorners"] == "No") ? "No" : "Yes"
 
 		true
 	end
@@ -259,8 +264,12 @@ class WindowMaker
 		begin
 			# create_window erases and pushpulls geometry, so check each face
 			# is still there.
-			faces.each do |face|
-				create_window(face) if face.valid?
+			# Faces joined by soft edges (a curved wall) or at a corner make
+			# one window.
+			group_faces(faces, @joincorners == "Yes").each do |cluster|
+				cluster = cluster.select(&:valid?)
+				next if cluster.empty?
+				cluster.length == 1 ? create_window(cluster[0]) : create_facet_window(cluster)
 			end
 			@model.commit_operation
 		rescue Exception => e
@@ -290,19 +299,8 @@ class WindowMaker
 
 		@entities = @model.active_entities
 
-		@points = []
-		@verts = []
-		curves = []
-
 		@axes = face.normal.axes
-
-		face.outer_loop.vertices.each{|v| @verts << v}
-		@verts.each_index do |i|
-			ver1 = @verts[i-2].position
-			ver2 = @verts[i-1].position
-			ver3 = @verts[i].position
-			@points << ver2 unless (ver1-ver2).parallel?(ver2-ver3)
-		end
+		@points = face_outline(face)
 
 		# Kept on the window group so Edit can rebuild it later.
 		outline = @points.map { |pt| Geom::Point3d.new(pt.x, pt.y, pt.z) }
@@ -310,31 +308,8 @@ class WindowMaker
 
 		# FIND THE OPPOSITE FACE OF THE WALL
 
-		xx = 0
-		yy = 0
-		zz = 0
 		v1 = face.normal.reverse
-
-		@points.each do |pt|
-			xx += pt.x
-			yy += pt.y
-			zz += pt.z
-		end
-
-		xx /= @points.length
-		yy /= @points.length
-		zz /= @points.length
-
-		vpt = Geom::Point3d.new([xx,yy,zz])
-
-		# The average of the corners can fall outside an L- or U-shaped face.
-		# If it does, use the centre of one of the face's triangles instead.
-		unless face.classify_point(vpt) == Sketchup::Face::PointInside
-			mesh = face.mesh(0)
-			tri = mesh.polygon_points_at(1)
-			vpt = Geom::Point3d.new(
-				tri.map(&:x).sum / 3.0, tri.map(&:y).sum / 3.0, tri.map(&:z).sum / 3.0)
-		end
+		vpt = face_center(face, @points)
 
 		rpt,rv1 = raytest_local(vpt,v1)
 #		puts "rpt: #{rpt}\trv1: #{rv1}"
@@ -428,12 +403,53 @@ class WindowMaker
 
 
 
+	# The corners of a face's outer loop, leaving out points in the middle of
+	# straight runs.
+	def face_outline(face)
+		points = []
+		verts = face.outer_loop.vertices
+		verts.each_index do |i|
+			ver1 = verts[i-2].position
+			ver2 = verts[i-1].position
+			ver3 = verts[i].position
+			points << ver2 unless (ver1-ver2).parallel?(ver2-ver3)
+		end
+		points
+	end
+
+
+
+	# A point inside the face: the average of its corners, or, when that
+	# falls outside (an L- or U-shaped face), the centre of one of the
+	# face's triangles.
+	def face_center(face, points)
+		vpt = Geom::Point3d.new(
+			points.map(&:x).sum / points.length,
+			points.map(&:y).sum / points.length,
+			points.map(&:z).sum / points.length)
+		unless face.classify_point(vpt) == Sketchup::Face::PointInside
+			mesh = face.mesh(0)
+			tri = mesh.polygon_points_at(1)
+			vpt = Geom::Point3d.new(
+				tri.map(&:x).sum / 3.0, tri.map(&:y).sum / 3.0, tri.map(&:z).sum / 3.0)
+		end
+		vpt
+	end
+
+
+
 	# Builds the frame, mullions and glass in a new group (@frame), after the
 	# wall opening has been made. Uses @points (the opening outline, which
 	# this moves by the frame inset), @axes and @entities. v1 points into the
 	# wall; bounded is true when the face sat inside a wall face. data is
 	# stored on the window for Edit (see WindowData.store).
-	def build_window(v1, bounded, vpt, data)
+	#
+	# For one facet of a curved or corner window (see facet_window.rb), data
+	# is nil (the caller stores it), shared says which outline edges join
+	# another facet (they get half a mullion instead of the frame width),
+	# and @points has already been moved by the frame inset. Returns
+	# [@frame, frameface].
+	def build_window(v1, bounded, vpt, data, shared = nil)
 		@frame = @entities.add_group
 #		puts "@frame = #{@frame}"
 #		puts "TRYING TO TRAP ERROR:  @frame = #{@frame}"
@@ -447,13 +463,13 @@ class WindowMaker
 			#puts ">0"
 			v1.length = @frameinset
 			#puts v1.length
-			@points.collect{|p| p.transform!(v1)} if bounded
+			@points.collect{|p| p.transform!(v1)} if bounded && !shared
 		elsif @frameinset < 0
 			#puts "<0"
 			v1.reverse! if @frameinset < 0
 			v1.length = (@frameinset.abs)
 			#puts v1.length
-			@points.collect{|p| p.transform!(v1)} if bounded
+			@points.collect{|p| p.transform!(v1)} if bounded && !shared
 			v1.reverse! if @frameinset < 0
 		else
 			#puts "=0"
@@ -471,7 +487,10 @@ class WindowMaker
 		towcs = (fromwcs = Geom::Transformation.axes(vpt,@axes[0],@axes[1],@axes[2])).inverse
 
 		@subframe = @frame.entities.add_group
-		if @framewidth > 0
+		if shared
+			widths = shared.map { |s| s ? @mullwidth / 2.0 : @framewidth.to_f }
+			pts2 = widths.any? { |w| w > 0 } ? Helpers.offset_edges(@points, widths, v1.reverse) : @points
+		elsif @framewidth > 0
 			pts2 = Helpers.offset_points(@points, -@framewidth)
 
 			# CHECK THAT pts2 POINTS ARE WITHIN @points
@@ -614,7 +633,9 @@ class WindowMaker
 		@frame.material = ensure_material(@framematerial, :frame)
 		@panes.explode
 
-		if @makegroup=="No"
+		if data.nil?
+			# One facet of a curved or corner window: the caller stores it.
+		elsif @makegroup=="No"
 			# No group: the frame face keeps the data, and every face is tagged
 			# with the window's ID so Edit can find all the pieces.
 			@frame.entities.grep(Sketchup::Face).each { |f| WindowData.tag(f, data[:id]) }
@@ -623,7 +644,7 @@ class WindowMaker
 		else
 			WindowData.store(@frame, data, "window")
 		end
-		
+		[@frame, frameface]
 	end
 
 
@@ -670,12 +691,16 @@ class WindowMaker
 			data = {
 				id: window.id, values: @values, style_name: @style_name,
 				outline: geo[:outline], normal: geo[:normal], center: geo[:center],
-				bounded: geo[:bounded], cut: geo[:cut]
+				bounded: geo[:bounded], cut: geo[:cut], facets: geo[:facets]
 			}
 			WindowData.remove(window)
-			@points = geo[:outline].map { |pt| Geom::Point3d.new(pt.x, pt.y, pt.z) }
-			@axes = geo[:normal].axes
-			build_window(geo[:normal].reverse, geo[:bounded], geo[:center], data)
+			if geo[:facets]
+				build_facet_window(geo[:facets], geo[:bounded], data)
+			else
+				@points = geo[:outline].map { |pt| Geom::Point3d.new(pt.x, pt.y, pt.z) }
+				@axes = geo[:normal].axes
+				build_window(geo[:normal].reverse, geo[:bounded], geo[:center], data)
+			end
 			@model.commit_operation
 		rescue Exception => e
 			@model.abort_operation

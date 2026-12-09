@@ -24,8 +24,10 @@ module WindowData
 	LENGTH_KEYS = %w(framewidth framethickness frameinset mullwidth mullheight
 		glassinset glassthickness maxwallthickness)
 
-	# Fields Edit can't change until 4.6 can re-cut the wall opening.
-	CUT_KEYS = %w(frameinset frontonly)
+	# Fields Edit can't change: the first two until 4.6 can re-cut the wall
+	# opening, and joincorners because it decided which faces the window
+	# spans.
+	CUT_KEYS = %w(frameinset frontonly joincorners)
 
 	# A window found in the model.
 	#   kind     - :group, :ungrouped or :v3
@@ -135,7 +137,8 @@ module WindowData
 	# are its own) or the frame face of an ungrouped window (coordinates are
 	# those of the entities it is in).
 	#   data: :id, :values, :style_name, :outline, :normal, :center,
-	#         :bounded, :cut
+	#         :bounded, :cut, and for curved and corner windows :facets
+	#         (see facet_window.rb)
 	def self.store(holder, data, role)
 		holder.set_attribute(DICT, "schema", SCHEMA)
 		holder.set_attribute(DICT, "role", role)
@@ -149,6 +152,14 @@ module WindowData
 		holder.set_attribute(DICT, "center", data[:center].to_a)
 		holder.set_attribute(DICT, "bounded", data[:bounded] ? true : false)
 		holder.set_attribute(DICT, "cut", data[:cut].to_json)
+		if data[:facets]
+			facets = data[:facets].map { |f|
+				{ "outline" => f[:outline].map(&:to_a), "normal" => f[:normal].to_a,
+				  "center" => f[:center].to_a, "shared" => f[:shared] } }
+			holder.set_attribute(DICT, "facets", facets.to_json)
+		else
+			holder.delete_attribute(DICT, "facets")
+		end
 	end
 
 	# Tags a face as a piece of an ungrouped window.
@@ -173,8 +184,25 @@ module WindowData
 			normal:  Geom::Vector3d.new(*h.get_attribute(DICT, "normal")).transform(t).normalize,
 			center:  Geom::Point3d.new(*h.get_attribute(DICT, "center")).transform(t),
 			bounded: h.get_attribute(DICT, "bounded") ? true : false,
-			cut:     (JSON.parse(h.get_attribute(DICT, "cut").to_s) rescue {})
+			cut:     (JSON.parse(h.get_attribute(DICT, "cut").to_s) rescue {}),
+			facets:  facets_for(h, t)
 		}
+	end
+
+	# The facets of a curved or corner window, or nil for a flat one.
+	def self.facets_for(holder, t)
+		json = holder.get_attribute(DICT, "facets")
+		return nil unless json
+		JSON.parse(json).map do |f|
+			{
+				outline: f["outline"].map { |a| Geom::Point3d.new(*a).transform(t) },
+				normal:  Geom::Vector3d.new(*f["normal"]).transform(t).normalize,
+				center:  Geom::Point3d.new(*f["center"]).transform(t),
+				shared:  f["shared"].map { |v| v ? true : false }
+			}
+		end
+	rescue JSON::ParserError
+		nil
 	end
 
 	# Removes a window's frame, mullions and glass (not the wall opening).
