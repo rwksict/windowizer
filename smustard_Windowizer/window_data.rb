@@ -183,7 +183,7 @@ module WindowData
 		if data[:facets]
 			facets = data[:facets].map { |f|
 				{ "outline" => f[:outline].map(&:to_a), "normal" => f[:normal].to_a,
-				  "center" => f[:center].to_a, "shared" => f[:shared] } }
+				  "center" => f[:center].to_a, "shared" => f[:shared], "soft" => f[:soft] } }
 			holder.set_attribute(DICT, "facets", facets.to_json)
 		else
 			holder.delete_attribute(DICT, "facets")
@@ -233,7 +233,8 @@ module WindowData
 				outline: f["outline"].map { |a| Geom::Point3d.new(*a).transform(t) },
 				normal:  Geom::Vector3d.new(*f["normal"]).transform(t).normalize,
 				center:  Geom::Point3d.new(*f["center"]).transform(t),
-				shared:  f["shared"].map { |v| v ? true : false }
+				shared:  f["shared"].map { |v| v ? true : false },
+				soft:    f["soft"] ? f["soft"].map { |v| v ? true : false } : nil
 			}
 		end
 	rescue JSON::ParserError
