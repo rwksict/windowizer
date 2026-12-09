@@ -164,7 +164,7 @@ module Windowizer
 			"Frame inset", "Frame material", "Mullion width", "Mullion height",
 			"Glass inset", "Glass thickness", "Glass material", "Max wall thickness",
 			"Make group", "Front side only", "Join corners", "Apply", "Done", "Help",
-			"Save as style", "Load from style", "Styles", "Style name",
+			"Save as style", "Style", "[custom]", "Styles", "Style name",
 			"Select one or more faces first.",
 			"A style with this name will be replaced.",
 			"(new)",
@@ -175,7 +175,7 @@ module Windowizer
 			"Windowizer 3 window. Right-click it and choose Convert Windowizer 3 Window to rebuild it.",
 			"Frame inset, Front side only and Join corners can't change while editing; they set the wall opening.",
 			"Style:",
-			"Select a window, or load a style to edit it.",
+			"Select a window, or pick a style to edit it.",
 			"Editing a style.", "Cancel", "Save and Apply", "Save as...",
 			"1 window uses it.", "%{count} windows use it.", "No windows use it yet.",
 			"These settings match the style %{name}.", "Use it"
@@ -205,11 +205,13 @@ module Windowizer
 			set the wall opening. Select faces (or switch to New) to get your own values
 			back.
 
-			Styles: a style is a named set of values kept in the model.
-			Windows built from a style follow it. Change a styled window and
+			Styles: a style is a named set of values kept in the model. Pick
+			one in the Style list to fill in its values; windows built with
+			it follow it. Changing a value switches the list back to
+			[custom], and picking [custom] brings back your own values. Change a styled window and
 			Apply asks whether to change the style for all its windows, or
 			just this one (it gets its own copy of the style, like
-			"Storefront A#01"). With no window selected, load a style on the
+			"Storefront A#01"). With no window selected, pick a style on the
 			Edit tab to change it: Save and Apply rebuilds its windows, and
 			Save as... makes a new style. Right-click a window for Make
 			Unique and Select Same Style.
