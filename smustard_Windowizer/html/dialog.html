@@ -89,8 +89,8 @@
 <div class="row"><label for="stylelist" data-text="Style"></label><select id="stylelist"></select></div>
 <div class="gap"></div>
 
-<div class="row"><label for="vpanes" data-text="Vertical panes"></label><input type="text" id="vpanes"></div>
-<div class="row"><label for="hpanes" data-text="Horizontal panes"></label><input type="text" id="hpanes"></div>
+<div class="row"><label for="vpanes" data-text="Vertical panes"></label><input type="text" id="vpanes" title='3   1,2,1   <60"   24",60",*'></div>
+<div class="row"><label for="hpanes" data-text="Horizontal panes"></label><input type="text" id="hpanes" title='3   1,2,1   <60"   24",60",*'></div>
 
 <div class="gap"></div>
 <div class="row"><label for="framewidth" data-text="Frame width"></label><input type="text" id="framewidth"></div>
@@ -145,6 +145,7 @@ var Windowizer = (function () {
 	var working = null;        // New-tab state, kept while editing: {values, source}
 	var customValues = null;   // what [custom] brings back on the New tab
 	var lastEdit = null;       // last Edit context from SketchUp
+	var lastNew = null;        // last New context (sizes of the selected faces)
 	var styleSource = null;    // {id, name, values}: values still match this style?
 	var styleEdit = null;      // {id, name, count}: editing a style, no window
 
@@ -281,6 +282,12 @@ var Windowizer = (function () {
 	// Switches to (or stays on) the New tab. Coming back from Edit restores
 	// the values and style from before; staying keeps them as they are, so
 	// a picked style stays picked from one Apply to the next.
+	function facesNote(f) {
+		if (!f) return "";
+		var key = f.count === 1 ? "1 face: %{widest} wide, %{height} high." : "%{count} faces: run %{run}, widest %{widest}, height %{height}.";
+		return t(key).replace("%{count}", f.count).replace("%{run}", f.run).replace("%{widest}", f.widest).replace("%{height}", f.height);
+	}
+
 	function enterNew() {
 		setStyleEdit(null);
 		if (tab === "edit") {
@@ -292,7 +299,7 @@ var Windowizer = (function () {
 		working = null;
 		showTab("new");
 		lock(false);
-		note("");
+		note(facesNote(lastNew && lastNew.faces));
 		$("apply").disabled = false;
 	}
 
@@ -326,10 +333,12 @@ var Windowizer = (function () {
 	function setContext(ctx) {
 		if (ctx.tab === "edit") {
 			lastEdit = ctx;
+			lastNew = null;
 			enterEdit(ctx);
 		} else {
 			lastEdit = null;
-			enterNew();
+			lastNew = ctx;
+			enterNew(ctx);
 		}
 	}
 

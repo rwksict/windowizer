@@ -8,6 +8,7 @@ require 'sketchup.rb'
 Sketchup.require File.join(__dir__, 'helpers')
 Sketchup.require File.join(__dir__, 'window_data')
 Sketchup.require File.join(__dir__, 'styles')
+Sketchup.require File.join(__dir__, 'pane_layout')
 Sketchup.require File.join(__dir__, 'window_maker')
 Sketchup.require File.join(__dir__, 'facet_window')
 Sketchup.require File.join(__dir__, 'style_manager')
