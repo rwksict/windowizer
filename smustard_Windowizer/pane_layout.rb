@@ -98,6 +98,22 @@ module PaneLayout
 		end
 	end
 
+	# The same rule with a pane count that doesn't depend on where it's
+	# measured: a <max becomes the count the longest length needs. Used
+	# for rows that follow a sloping head (4.5.4), so every column, and
+	# every facet of a run, gets the same rows.
+	def self.fixed(rule, longest_outer, longest_inner, mull)
+		case rule.kind
+		when :max
+			Rule.new(:count, [((longest_inner + mull) / (rule.max + mull)).ceil, 1].max)
+		when :mixed
+			return rule unless rule.terms.any? { |k, _| k == :max }
+			Rule.new(:mixed, nil, nil, expand_max(rule.terms, longest_outer, mull))
+		else
+			rule
+		end
+	end
+
 	# A <max term among sizes: what the sizes leave becomes as few equal
 	# panes as possible, mullion centerlines evenly spaced, with no
 	# pane's glass wider than max.

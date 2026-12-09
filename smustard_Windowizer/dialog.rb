@@ -205,6 +205,10 @@ module Windowizer
 			its profile into new flat segments, one column of panes each
 			(8 makes 8 segments). Flat faces and corners are worked out
 			face by face.
+			Under a sloping head (or over a sloping sill), rows follow it:
+			sizes from the sill run parallel to the sill, sizes from the
+			head parallel to the head, and * or proportions slope evenly
+			between. Across a curved run the rows line up at every seam.
 			Frame width: the frame's face width. Frame thickness: its depth.
 			Frame inset: how far the frame sits back from the wall face.
 			Mullion width / height: the bars between panes.

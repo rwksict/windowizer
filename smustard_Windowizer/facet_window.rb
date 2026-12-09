@@ -191,6 +191,15 @@ class WindowMaker
 		outlines = (bounded && inset != 0) ? into_wall(facets, facets.map { inset }) :
 			facets.map { |f| f[:outline] }
 
+		# Rows are the same on every facet (worked out for the tallest), so
+		# they line up across the seams and slope with a raked head.
+		tallest = outlines.each_with_index.map do |o, i|
+			up = f_up(facets[i])
+			ys = o.map { |pt| Geom::Vector3d.new(pt.x, pt.y, pt.z).dot(up) }
+			ys.max - ys.min
+		end.max
+		@row_rule = PaneLayout.fixed(@vrule, tallest, tallest - 2 * @framewidth.to_f, @mullheight.to_f) if @vrule
+
 		outer = @entities
 		holder = (@makegroup == "Yes") ? outer.add_group : nil
 		built = []
@@ -205,6 +214,7 @@ class WindowMaker
 		ensure
 			@entities = outer
 			@hrule = hrule
+			@row_rule = nil
 		end
 
 		if holder
@@ -221,6 +231,11 @@ class WindowMaker
 	end
 
 
+
+	# A facet's "up" in its own plane: the y axis build_window lays rows on.
+	def f_up(facet)
+		facet[:normal].axes[1]
+	end
 
 	# Re-divides a curved run of facets along the wall (Rick's PathCopy
 	# idea): the run's bottom and top edges are walked as one profile, the
