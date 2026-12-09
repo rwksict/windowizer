@@ -23,6 +23,10 @@ class WindowMaker
 			StyleStore.save(@model, values, id: style.id)
 			windows.each { |w| rebuild_in_place(w, values, style.id) if w.valid? }
 			@model.commit_operation
+		rescue PaneLayout::NoRoom => e
+			@model.abort_operation
+			UI.messagebox(e.message)
+			return nil
 		rescue Exception => e
 			@model.abort_operation
 			UI.messagebox("Windowizer could not update the style:\n#{e.message}")
@@ -82,6 +86,10 @@ class WindowMaker
 			copy = StyleStore.save(@model, values, name: StyleStore.unique_name(@model, style.name))
 			rebuilt = rebuild_in_place(window, values, copy.id)
 			@model.commit_operation
+		rescue PaneLayout::NoRoom => e
+			@model.abort_operation
+			UI.messagebox(e.message)
+			return nil
 		rescue Exception => e
 			@model.abort_operation
 			UI.messagebox("Windowizer could not rebuild the window:\n#{e.message}")

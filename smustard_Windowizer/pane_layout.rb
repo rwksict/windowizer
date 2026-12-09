@@ -25,6 +25,11 @@ module PaneLayout
 
 	Rule = Struct.new(:kind, :count, :shares, :terms, :max)
 
+	# Raised while building when the panes don't fit a face (too many for
+	# its width once the frame and mullions are taken out). The builder
+	# undoes the operation and shows the message.
+	class NoRoom < StandardError; end
+
 	# Parses a field. Returns [rule, nil], or [nil, "what's wrong"].
 	def self.parse(text)
 		text = text.to_s.strip
@@ -89,6 +94,10 @@ module PaneLayout
 	# Glass split by shares, mullions between.
 	def self.shared(shares, lo, inner, mull)
 		unit = (inner - (shares.length - 1) * mull) / shares.sum.to_f
+		if unit * shares.min <= 0.01
+			raise NoRoom, "#{shares.length} panes don't fit in a face #{inner.to_f.to_l} wide inside the frame. " \
+				"Use fewer panes, or a size rule like <60\" that works out the count for each face."
+		end
 		spans = []
 		shares.each do |s|
 			hi = lo + unit * s

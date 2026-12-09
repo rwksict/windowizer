@@ -259,6 +259,10 @@ class WindowMaker
 				cluster.length == 1 ? create_window(cluster[0]) : create_facet_window(cluster)
 			end
 			@model.commit_operation
+		rescue PaneLayout::NoRoom => e
+			@model.abort_operation
+			UI.messagebox(e.message)
+			return nil
 		rescue Exception => e
 			@model.abort_operation
 			UI.messagebox("Windowizer could not create the window:\n#{e.message}")
@@ -609,6 +613,10 @@ class WindowMaker
 		begin
 			rebuilt = rebuild_in_place(window, values, style_id)
 			rebuilt ? @model.commit_operation : @model.abort_operation
+		rescue PaneLayout::NoRoom => e
+			@model.abort_operation
+			UI.messagebox(e.message)
+			return nil
 		rescue Exception => e
 			@model.abort_operation
 			UI.messagebox("Windowizer could not rebuild the window:\n#{e.message}")
