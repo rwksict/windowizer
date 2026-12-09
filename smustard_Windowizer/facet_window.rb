@@ -175,6 +175,14 @@ class WindowMaker
 	# window group) and stores data on it. Also used by Edit. Leaves @frame
 	# set to the window group (or the first facet's frame when ungrouped).
 	def build_facet_window(facets, bounded, data)
+		# A size rule in Horizontal panes (<60", 24",*) re-divides a run
+		# along its profile: each new chord gets one column of panes.
+		hrule = @hrule
+		chords = resample_run(facets)
+		if chords
+			facets = chords
+			@hrule = PaneLayout::Rule.new(:count, 1)
+		end
 		inset = @frameinset.to_f
 		outlines = (bounded && inset != 0) ? into_wall(facets, facets.map { inset }) :
 			facets.map { |f| f[:outline] }
@@ -191,6 +199,7 @@ class WindowMaker
 			end
 		ensure
 			@entities = outer
+			@hrule = hrule
 		end
 
 		if holder
@@ -204,6 +213,107 @@ class WindowMaker
 			built.each { |frame, _face| frame.explode }
 			@frame = nil
 		end
+	end
+
+
+
+	# Re-divides a run of facets along the wall (Rick's PathCopy idea):
+	# the run's bottom and top edges are walked as one profile, the
+	# Horizontal panes rule is applied to its whole length, and each
+	# division becomes a new flat facet (a chord) with one pane column. The
+	# run's two ends stay where they are. Returns the new facets, or nil
+	# when the rule is a count or proportions (per-facet, as in 4.4.1) or
+	# the facets aren't a single row of four-sided faces side by side.
+	def resample_run(facets)
+		return nil unless @hrule && [:max, :mixed].include?(@hrule.kind)
+		sides = run_sides(facets)
+		return nil unless sides
+
+		# Arc length along the bottom of the run.
+		dist = [0.0]
+		sides.each_cons(2) { |a, b| dist << dist.last + a[0].distance(b[0]).to_f }
+		length = dist.last
+		return nil unless length > SAME_POINT
+
+		# Glass spans along the run, then the mullion centerlines between.
+		fw = @framewidth.to_f
+		spans = PaneLayout.spans(@hrule, fw, length - fw, 0.0, length, @mullwidth.to_f)
+		lines = spans.each_cons(2).map { |a, b| (a[1] + b[0]) / 2.0 }
+		lines.select! { |s| s > SAME_POINT && s < length - SAME_POINT }
+
+		at = lambda do |s|
+			i = (0...dist.length - 1).find { |k| s <= dist[k + 1] } || dist.length - 2
+			f = (dist[i + 1] - dist[i]) > 0 ? (s - dist[i]) / (dist[i + 1] - dist[i]) : 0.0
+			bottom = lerp(sides[i][0], sides[i + 1][0], f)
+			top = lerp(sides[i][1], sides[i + 1][1], f)
+			[bottom, top, sides[i][2] || sides[i + 1][2]]
+		end
+		cuts = [sides.first] + lines.map { |s| at.call(s) } + [sides.last]
+		last = cuts.length - 2
+
+		(0..last).map do |k|
+			b0, t0 = cuts[k]
+			b1, t1 = cuts[k + 1]
+			ref = at.call((k == 0 ? 0.0 : lines[k - 1]) / 2.0 + (k == last ? length : lines[k]) / 2.0)[2]
+			outline = [b0, b1, t1, t0]
+			# sides of [b0, b1, t1, t0]: bottom, right, top, left
+			shared = [false, k != last, false, k != 0]
+			normal = (b1 - b0).cross(t0 - b0).normalize
+			if normal.dot(ref) < 0
+				outline = [b1, b0, t0, t1]
+				shared = [false, k != 0, false, k != last]
+				normal = normal.reverse
+			end
+			center = Geom::Point3d.new(outline.sum(&:x) / 4.0, outline.sum(&:y) / 4.0, outline.sum(&:z) / 4.0)
+			{ outline: outline, normal: normal, center: center, shared: shared }
+		end
+	end
+
+
+
+	# The sides of a run of facets in order along the wall: the two ends and
+	# the seams between, each [bottom, top, normal of the facet after it].
+	# nil when the facets aren't four-sided, don't form one chain, or a
+	# seam isn't upright.
+	def run_sides(facets)
+		count = facets.length
+		return nil unless count >= 2 && facets.all? { |f| f[:outline].length == 4 }
+		same = ->(a, b) { a.distance(b) < SAME_POINT }
+		seams = {}
+		links = Array.new(count) { [] }
+		count.times do |i|
+			(i + 1...count).each do |j|
+				common = facets[i][:outline].select { |p| facets[j][:outline].any? { |q| same.(p, q) } }
+				return nil if common.length > 2
+				next unless common.length == 2
+				links[i] << j
+				links[j] << i
+				seams[[i, j]] = seams[[j, i]] = common
+			end
+		end
+		ends = (0...count).select { |i| links[i].length == 1 }
+		return nil unless ends.length == 2 && links.all? { |l| l.length.between?(1, 2) }
+
+		order = [ends[0]]
+		until order.length == count
+			nxt = links[order.last].find { |j| !order.include?(j) }
+			return nil unless nxt
+			order << nxt
+		end
+
+		upright = ->(pair) { pair.sort_by(&:z) }
+		end_side = lambda do |i, seam|
+			upright.(facets[i][:outline].reject { |p| seam.any? { |q| same.(p, q) } })
+		end
+		sides = [end_side.(order[0], seams[[order[0], order[1]]]) + [facets[order[0]][:normal]]]
+		order.each_cons(2) { |a, b| sides << upright.(seams[[a, b]]) + [facets[b][:normal]] }
+		sides << end_side.(order[-1], seams[[order[-2], order[-1]]]) + [facets[order[-1]][:normal]]
+		return nil unless sides.all? { |b, t, _| b && t && (t.z - b.z) > SAME_POINT }
+		sides
+	end
+
+	def lerp(a, b, f)
+		Geom::Point3d.new(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f)
 	end
 
 

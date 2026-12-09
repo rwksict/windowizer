@@ -179,8 +179,8 @@ module Windowizer
 			"Editing a style.", "Cancel", "Save and Apply", "Save as...",
 			"1 window uses it.", "%{count} windows use it.", "No windows use it yet.",
 			"These settings match the style %{name}.", "Use it",
-			"1 face: %{widest} wide, %{height} high.",
-			"%{count} faces: run %{run}, widest %{widest}, height %{height}."
+			"1 face", "%{count} faces, run %{run}", "Width %{width}",
+			"Widest face %{width}", "Height %{height}"
 		]
 
 		HELP_TEXT = <<~TEXT
@@ -193,8 +193,10 @@ module Windowizer
 			  <60"       equal panes, as few as possible, none over 60"
 			  24",60",*  sizes from the outer edge to mullion centerlines;
 			             * takes what's left (24",1,2 splits it 1:2)
-			They're worked out for each face, so on a curved wall a long
-			flat face gets more panes than the narrow facets.
+			On a curved wall, a size rule in Horizontal panes (<60" or
+			24",*) re-divides the whole run along its profile into new
+			flat segments, one column of panes each. Counts and
+			proportions are worked out for each face.
 			Frame width: the frame's face width. Frame thickness: its depth.
 			Frame inset: how far the frame sits back from the wall face.
 			Mullion width / height: the bars between panes.

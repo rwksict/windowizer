@@ -69,6 +69,7 @@
 	.tabs button.on { color: var(--fg); background: var(--bg); border-bottom-color: var(--accent); font-weight: 600; }
 	#contextnote { display: none; margin-bottom: 8px; padding: 6px 8px; border-radius: 3px; font-size: 12px; background: #fff4d6; border: 1px solid #e8d28f; }
 	#contextnote.on { display: block; }
+	#contexttext { white-space: pre-line; }
 	#contextnote .style { display: block; margin-top: 2px; color: var(--muted); }
 	input:disabled { background: #eee; color: var(--muted); }
 	#usestyle { display: none; margin-top: 4px; padding: 1px 8px; font-size: 12px; }
@@ -284,8 +285,12 @@ var Windowizer = (function () {
 	// a picked style stays picked from one Apply to the next.
 	function facesNote(f) {
 		if (!f) return "";
-		var key = f.count === 1 ? "1 face: %{widest} wide, %{height} high." : "%{count} faces: run %{run}, widest %{widest}, height %{height}.";
-		return t(key).replace("%{count}", f.count).replace("%{run}", f.run).replace("%{widest}", f.widest).replace("%{height}", f.height);
+		var one = f.count === 1;
+		return [
+			one ? t("1 face") : t("%{count} faces, run %{run}").replace("%{count}", f.count).replace("%{run}", f.run),
+			t(one ? "Width %{width}" : "Widest face %{width}").replace("%{width}", f.widest),
+			t("Height %{height}").replace("%{height}", f.height)
+		].join("\n");
 	}
 
 	function enterNew() {
