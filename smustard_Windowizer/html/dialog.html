@@ -71,6 +71,11 @@
 	#contextnote.on { display: block; }
 	#contextnote .style { display: block; margin-top: 2px; color: var(--muted); }
 	input:disabled { background: #eee; color: var(--muted); }
+	#usestyle { display: none; margin-top: 4px; padding: 1px 8px; font-size: 12px; }
+	#usestyle.on { display: inline-block; }
+	#stylebuttons { display: none; }
+	body.styleedit #stylebuttons { display: flex; }
+	body.styleedit #mainbuttons { display: none; }
 </style>
 </head>
 <body>
@@ -79,7 +84,7 @@
 	<button type="button" id="tabnew" class="on" data-text="New"></button>
 	<button type="button" id="tabedit" data-text="Edit"></button>
 </div>
-<div id="contextnote"><span id="contexttext"></span><span class="style" id="contextstyle"></span></div>
+<div id="contextnote"><span id="contexttext"></span><span class="style" id="contextstyle"></span><button type="button" id="usestyle"></button></div>
 
 <div class="row"><label for="vpanes" data-text="Vertical panes"></label><input type="text" id="vpanes"></div>
 <div class="row"><label for="hpanes" data-text="Horizontal panes"></label><input type="text" id="hpanes"></div>
@@ -105,7 +110,12 @@
 <div class="row check"><label for="frontonly" data-text="Front side only"></label><input type="checkbox" id="frontonly"></div>
 <div class="row check"><label for="joincorners" data-text="Join corners"></label><input type="checkbox" id="joincorners"></div>
 
-<div class="buttons">
+<div class="buttons" id="stylebuttons">
+	<button type="button" id="stylecancel" data-text="Cancel"></button>
+	<button type="button" id="stylesaveas" data-text="Save as..."></button>
+	<button type="button" id="stylesaveapply" class="primary" data-text="Save and Apply"></button>
+</div>
+<div class="buttons" id="mainbuttons">
 	<button type="button" id="help" data-text="Help"></button>
 	<button type="button" id="done" data-text="Done"></button>
 	<button type="button" id="apply" class="primary" data-text="Apply"></button>
@@ -130,12 +140,13 @@ var Windowizer = (function () {
 		"mullwidth", "mullheight", "glassinset", "glassthickness", "maxwallthickness"];
 	var text = {};
 	var materials = [];
-	var styleNames = [];
+	var styles = [];           // [{id, name}]
 	var LOCKED_IN_EDIT = ["frameinset", "frontonly", "joincorners"];
 	var tab = "new";
 	var working = null;        // New-tab values, kept while editing
 	var lastEdit = null;       // last Edit context from SketchUp
-	var styleSource = null;    // {name, values}: values still match this style?
+	var styleSource = null;    // {id, name, values}: values still match this style?
+	var styleEdit = null;      // {id, name, count}: editing a style, no window
 
 	function $(id) { return document.getElementById(id); }
 	function t(key) { return text[key] || key; }
@@ -153,13 +164,22 @@ var Windowizer = (function () {
 		select.value = current || (names[0] || "");
 	}
 
+	function styleNamed(name) {
+		return styles.filter(function (s) { return s.name === name; })[0];
+	}
+
+	function countText(n) {
+		if (!n) return t("No windows use it yet.");
+		return n === 1 ? t("1 window uses it.") : t("%{count} windows use it.").replace("%{count}", n);
+	}
+
 	function fillStyles(selected) {
 		var select = $("stylelist");
 		select.textContent = "";
-		styleNames.forEach(function (name) { select.add(new Option(name, name)); });
+		styles.forEach(function (s) { select.add(new Option(s.name, s.id)); });
 		if (selected) select.value = selected;
-		$("loadstyle").disabled = styleNames.length === 0;
-		select.disabled = styleNames.length === 0;
+		$("loadstyle").disabled = styles.length === 0;
+		select.disabled = styles.length === 0;
 	}
 
 	function setValues(values) {
@@ -187,16 +207,28 @@ var Windowizer = (function () {
 
 	function updateStyleHint() {
 		var name = $("stylename").value.trim();
-		$("stylehint").textContent = styleNames.indexOf(name) >= 0 ? t("A style with this name will be replaced.") : "";
+		$("stylehint").textContent = styleNamed(name) ? t("A style with this name will be replaced.") : "";
 		$("savestyle").disabled = name === "";
 	}
 
 	// ---- New / Edit tabs ------------------------------------------------
 
-	function note(message, style) {
+	// style: {name, count} or null. match: a style to offer, or null.
+	function note(message, style, match) {
 		$("contexttext").textContent = message || "";
-		$("contextstyle").textContent = style ? t("Style:") + " " + style : "";
+		$("contextstyle").textContent = style ? t("Style:") + " " + style.name + " \u2014 " + countText(style.count) : "";
+		$("usestyle").classList.toggle("on", !!match);
+		if (match) {
+			$("contextstyle").textContent = t("These settings match the style %{name}.").replace("%{name}", match.name);
+			$("usestyle").textContent = t("Use it");
+			$("usestyle").dataset.id = match.id;
+		}
 		$("contextnote").classList.toggle("on", !!message);
+	}
+
+	function setStyleEdit(style) {
+		styleEdit = style;
+		document.body.classList.toggle("styleedit", !!style);
 	}
 
 	function lock(on) {
@@ -213,6 +245,7 @@ var Windowizer = (function () {
 
 	function enterNew() {
 		if (tab === "edit" && working) setValues(working);
+		setStyleEdit(null);
 		tab = "new";
 		working = null;
 		styleSource = null;
@@ -228,8 +261,9 @@ var Windowizer = (function () {
 		showTab("edit");
 		lock(true);
 		styleSource = null;
+		setStyleEdit(null);
 		if (!ctx) {
-			note(t("Select a window to edit it."));
+			note(t("Select a window, or load a style to edit it."));
 			$("apply").disabled = true;
 		} else if (ctx.kind === "several") {
 			note(t("Editing several windows at once is coming in Windowizer 5. Select one window."));
@@ -240,8 +274,8 @@ var Windowizer = (function () {
 			$("apply").disabled = true;
 		} else {
 			setValues(ctx.values);
-			if (ctx.style) styleSource = { name: ctx.style, values: JSON.stringify(getValues()) };
-			note(t("Editing one window. Apply rebuilds it."), ctx.style);
+			if (ctx.style) styleSource = { id: ctx.style.id, name: ctx.style.name, values: JSON.stringify(getValues()) };
+			note(t("Editing one window. Apply rebuilds it."), ctx.style, ctx.match);
 			$("apply").disabled = false;
 		}
 	}
@@ -257,19 +291,29 @@ var Windowizer = (function () {
 		}
 	}
 
-	// The style name to record on new or edited windows: only if the
-	// values still match the style that was loaded.
+	// The style ID to record on new or edited windows: only if the values
+	// still match the style that was loaded.
 	function currentStyle() {
-		return (styleSource && styleSource.values === JSON.stringify(getValues())) ? styleSource.name : "";
+		return (styleSource && styleSource.values === JSON.stringify(getValues())) ? styleSource.id : "";
 	}
 
-	// From SketchUp after "Load from style". In Edit, the locked fields keep
-	// the window's own values.
-	function styleLoaded(name, values) {
+	function editingWindow() {
+		return tab === "edit" && lastEdit && (lastEdit.kind === "group" || lastEdit.kind === "ungrouped");
+	}
+
+	// From SketchUp after a style is loaded or saved; style is {id, name,
+	// count}. Editing a window, the locked fields keep the window's own
+	// values. On the Edit tab with no window, this starts editing the style.
+	function styleLoaded(style, values) {
 		var keep = {};
-		if (tab === "edit") LOCKED_IN_EDIT.forEach(function (id) { keep[id] = $(id).type === "checkbox" ? ($(id).checked ? "Yes" : "No") : $(id).value; });
+		if (editingWindow()) LOCKED_IN_EDIT.forEach(function (id) { keep[id] = $(id).type === "checkbox" ? ($(id).checked ? "Yes" : "No") : $(id).value; });
 		setValues(Object.assign({}, values, keep));
-		styleSource = { name: name, values: JSON.stringify(getValues()) };
+		styleSource = { id: style.id, name: style.name, values: JSON.stringify(getValues()) };
+		if (tab === "edit" && !editingWindow()) {
+			setStyleEdit(style);
+			lock(false);
+			note(t("Editing a style."), style);
+		}
 	}
 
 	function apply() {
@@ -279,7 +323,7 @@ var Windowizer = (function () {
 	function init(state) {
 		text = state.text || {};
 		materials = state.materials || [];
-		styleNames = state.styles || [];
+		styles = state.styles || [];
 		document.querySelectorAll("[data-text]").forEach(function (el) {
 			el.textContent = t(el.getAttribute("data-text"));
 		});
@@ -299,8 +343,8 @@ var Windowizer = (function () {
 		fillMaterials("glassmaterial", glass);
 	}
 
-	function setStyles(names, selected) {
-		styleNames = names;
+	function setStyles(list, selected) {
+		styles = list || [];
 		fillStyles(selected);
 		$("stylename").value = "";
 		updateStyleHint();
@@ -326,6 +370,14 @@ var Windowizer = (function () {
 			if (name) call("saveStyle", name, getValues());
 		});
 		$("stylename").addEventListener("input", updateStyleHint);
+		$("stylecancel").addEventListener("click", enterNew);
+		$("stylesaveapply").addEventListener("click", function () {
+			if (styleEdit) call("styleSaveApply", styleEdit.id, getValues());
+		});
+		$("stylesaveas").addEventListener("click", function () {
+			if (styleEdit) call("styleSaveAs", styleEdit.id, getValues());
+		});
+		$("usestyle").addEventListener("click", function () { call("useStyle", this.dataset.id); });
 		TEXT_FIELDS.forEach(function (id) {
 			$(id).addEventListener("keydown", function (e) {
 				if (e.key === "Enter") apply();

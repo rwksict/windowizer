@@ -115,7 +115,7 @@ class WindowMaker
 		open_wall(facets, joins, depths, cut["mode"] == "through")
 
 		data = {
-			id: WindowData.new_id, values: @values, style_name: @style_name,
+			id: WindowData.new_id, values: @values, style_id: @style_id, style_name: @style_name,
 			outline: facets[0][:outline], normal: facets[0][:normal], center: facets[0][:center],
 			bounded: bounded, cut: cut,
 			facets: facets.map { |f| f.reject { |k, _| k == :face } }

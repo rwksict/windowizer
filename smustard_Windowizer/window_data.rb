@@ -47,8 +47,20 @@ module WindowData
 			WindowData.values_for(self)
 		end
 
+		# The model style this window follows (StyleStore::Style), or nil.
+		# Windows from 4.4 recorded only a name, so fall back to that.
+		def style(model = Sketchup.active_model)
+			return nil if kind == :v3
+			id = holder.get_attribute(DICT, "style_id")
+			return StyleStore.find(id, model) if id && !id.to_s.empty?
+			name = holder.get_attribute(DICT, "style_name").to_s
+			name.empty? ? nil : StyleStore.find_by_name(name, model)
+		end
+
 		def style_name
-			kind == :v3 ? "" : holder.get_attribute(DICT, "style_name").to_s
+			return "" if kind == :v3
+			s = style
+			s ? s.name : ""
 		end
 
 		def editable?
@@ -121,6 +133,21 @@ module WindowData
 		nil
 	end
 
+	# Every Windowizer 4.4+ window in the model: at the top level and inside
+	# groups and components (each definition once).
+	def self.all_windows(model = Sketchup.active_model)
+		lists = [model.entities] + model.definitions.reject(&:image?).map(&:entities)
+		lists.flat_map do |ents|
+			ents.grep(Sketchup::Group).select { |g| window_group?(g) }.map { |g| Window.new(:group, g, ents) } +
+				ents.grep(Sketchup::Face).select { |f| f.get_attribute(DICT, "role") == "frame" }.map { |f| Window.new(:ungrouped, f, ents) }
+		end
+	end
+
+	# The windows that follow a style.
+	def self.windows_with_style(style, model = Sketchup.active_model)
+		all_windows(model).select { |w| (s = w.style(model)) && s.id == style.id }
+	end
+
 	# All windows among the given entities (each window once).
 	def self.find_all(entities)
 		seen = {}
@@ -136,7 +163,7 @@ module WindowData
 	# Stores everything Edit needs. holder is the window group (coordinates
 	# are its own) or the frame face of an ungrouped window (coordinates are
 	# those of the entities it is in).
-	#   data: :id, :values, :style_name, :outline, :normal, :center,
+	#   data: :id, :values, :style_id, :style_name, :outline, :normal, :center,
 	#         :bounded, :cut, and for curved and corner windows :facets
 	#         (see facet_window.rb)
 	def self.store(holder, data, role)
@@ -146,6 +173,7 @@ module WindowData
 		holder.set_attribute(DICT, "window_id", data[:id]) if role == "frame"
 		holder.set_attribute(DICT, "built_with", VERSION)
 		holder.set_attribute(DICT, "settings", settings_from_values(data[:values]).to_json)
+		holder.set_attribute(DICT, "style_id", data[:style_id].to_s)
 		holder.set_attribute(DICT, "style_name", data[:style_name].to_s)
 		holder.set_attribute(DICT, "outline", data[:outline].map(&:to_a))
 		holder.set_attribute(DICT, "normal", data[:normal].to_a)
@@ -160,6 +188,13 @@ module WindowData
 		else
 			holder.delete_attribute(DICT, "facets")
 		end
+	end
+
+	# Points a window at a style (StyleStore::Style, or nil for none)
+	# without rebuilding it.
+	def self.set_style(window, style)
+		window.holder.set_attribute(DICT, "style_id", style ? style.id : "")
+		window.holder.set_attribute(DICT, "style_name", style ? style.name : "")
 	end
 
 	# Tags a face as a piece of an ungrouped window.
