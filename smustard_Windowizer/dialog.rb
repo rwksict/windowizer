@@ -180,7 +180,13 @@ module Windowizer
 			"1 window uses it.", "%{count} windows use it.", "No windows use it yet.",
 			"These settings match the style %{name}.", "Use it",
 			"1 face", "%{count} faces, run %{run}", "Width %{width}",
-			"Widest face %{width}", "Height %{height}"
+			"Widest face %{width}", "Height %{height}",
+			"Settings", "In this model", "Library", "Add to library", "Delete style",
+			"Library folder", "Change...", "Use default", "Open folder", "(default)",
+			"Same name in model and library", "Show both", "Show the model's", "Show the library's",
+			"Import and export", "Export model styles...", "Import into library...",
+			"Editing a library style.", "%{count} styles in the library.",
+			"No library file yet. It's made when you add a style."
 		]
 
 		HELP_TEXT = <<~TEXT
@@ -227,6 +233,14 @@ module Windowizer
 			Edit tab to change it: Save and Apply rebuilds its windows, and
 			Save as... makes a new style. Right-click a window for Make
 			Unique and Select Same Style.
+
+			Library: Add to library keeps a style for every model. The
+			Style list shows the model's styles, then the library's; using
+			a library style copies it into the model. Delete style removes
+			the selected style (its windows keep their shape). The Settings
+			tab picks the library folder (a shared folder works), chooses
+			what to show when a model and the library both have a style of
+			the same name, and exports or imports style files.
 
 			Paint tool: Alt-click (Command on Mac) a window to pick up its
 			settings, then click faces or windows to apply them.
@@ -377,7 +391,7 @@ module Windowizer
 
 			dialog.add_action_callback("loadStyle") do |_ctx, id|
 				bind_model
-				style = StyleStore.find(id, @model)
+				style = StyleStore.find(id, @model) || Library.find(id)
 				style_loaded(dialog, style) if style
 			end
 
@@ -385,14 +399,23 @@ module Windowizer
 			dialog.add_action_callback("styleSaveApply") do |_ctx, id, values|
 				bind_model
 				style = StyleStore.find(id, @model)
-				next unless style
-				count = WindowData.windows_with_style(style, @model).length
-				if count > 0
-					question = format(Strings["Update the style %{name} and rebuild its %{count} windows?"], name: style.name, count: count)
-					next unless UI.messagebox(question, MB_YESNO) == IDYES
+				in_library = Library.find(id)
+				next unless style || in_library
+				# The model's copy first (it may need to rebuild windows), then
+				# the library's, so a No leaves both as they were.
+				if style
+					count = WindowData.windows_with_style(style, @model).length
+					if count > 0
+						question = format(Strings["Update the style %{name} and rebuild its %{count} windows?"], name: style.name, count: count)
+						next unless UI.messagebox(question, MB_YESNO) == IDYES
+					end
+					next unless update_style(style, values)
 				end
-				next unless update_style(style, values)
-				style_loaded(dialog, StyleStore.find(style.id, @model))
+				if in_library
+					next unless load_values(values)
+					library_action { Library.save(StyleStore::Style.new(id, in_library.name, WindowData.settings_from_values(values))) }
+				end
+				style_loaded(dialog, StyleStore.find(id, @model) || Library.find(id))
 			end
 
 			# Edit tab with no window: Save as... always asks for a new name.
@@ -432,6 +455,90 @@ module Windowizer
 				dialog.execute_script("Windowizer.setContext(#{selection_context.to_json})")
 			end
 
+			# Styles area: copy a model style into the library.
+			dialog.add_action_callback("addToLibrary") do |_ctx, id|
+				bind_model
+				style = StyleStore.find(id, @model)
+				next unless style
+				if Library.all.any? { |s| s.name == style.name && s.id != style.id }
+					next unless UI.messagebox(format(Strings["Your library already has a different style named %{name}. Add this one too?"], name: style.name), MB_YESNO) == IDYES
+				end
+				next unless library_action { Library.save(style) }
+				refresh_styles(dialog, style.id)
+				dialog.execute_script("Windowizer.setSettings(#{settings_state.to_json})")
+			end
+
+			# Styles area: delete the selected style (from the model if it's
+			# there, otherwise from the library).
+			dialog.add_action_callback("deleteStyle") do |_ctx, id|
+				bind_model
+				style = StyleStore.find(id, @model)
+				if style
+					count = WindowData.windows_with_style(style, @model).length
+					question = count > 0 ?
+						format(Strings["Delete the style %{name}? %{count} windows use it. They keep their shape but no longer follow a style."], name: style.name, count: count) :
+						format(Strings["Delete the style %{name} from this model?"], name: style.name)
+					next unless UI.messagebox(question, MB_YESNO) == IDYES
+					delete_style(style)
+				elsif (style = Library.find(id))
+					next unless UI.messagebox(format(Strings["Delete the style %{name} from your library?"], name: style.name), MB_YESNO) == IDYES
+					next unless library_action { Library.delete(id) }
+				end
+				refresh_styles(dialog, "")
+				dialog.execute_script("Windowizer.styleDeleted(#{id.to_s.to_json})")
+				dialog.execute_script("Windowizer.setContext(#{selection_context.to_json})") if @@edit_window
+			end
+
+			# ---- Settings tab ----
+
+			dialog.add_action_callback("chooseLibrary") do |_ctx|
+				folder = UI.select_directory(title: Strings["Library folder"], directory: Library.dir)
+				next unless folder
+				Library.dir = folder
+				refresh_styles(dialog)
+				dialog.execute_script("Windowizer.setSettings(#{settings_state.to_json})")
+			end
+
+			dialog.add_action_callback("defaultLibrary") do |_ctx|
+				Library.dir = ""
+				refresh_styles(dialog)
+				dialog.execute_script("Windowizer.setSettings(#{settings_state.to_json})")
+			end
+
+			dialog.add_action_callback("openLibrary") do |_ctx|
+				library_action { FileUtils.mkdir_p(Library.dir) }
+				UI.openURL("file:///" + Library.dir.tr("\\", "/").sub(%r{\A/+}, ""))
+			end
+
+			dialog.add_action_callback("setSameName") do |_ctx, choice|
+				Sketchup.write_default(PREF_SECTION, "same_name", %w(both model library).include?(choice) ? choice : "both")
+				refresh_styles(dialog)
+			end
+
+			dialog.add_action_callback("exportStyles") do |_ctx|
+				bind_model
+				styles = StyleStore.all(@model)
+				if styles.empty?
+					UI.messagebox(Strings["This model has no styles to export."])
+					next
+				end
+				file = UI.savepanel(Strings["Export model styles"], Library.dir, "windowizer-styles.json")
+				next unless file
+				file += ".json" unless file.downcase.end_with?(".json")
+				next unless library_action { Library.write_file(file, styles) }
+				UI.messagebox(format(Strings["Exported %{count} styles."], count: styles.length))
+			end
+
+			dialog.add_action_callback("importStyles") do |_ctx|
+				file = UI.openpanel(Strings["Import into library"], Library.dir, "Windowizer styles|*.json||")
+				next unless file
+				result = nil
+				next unless library_action { result = Library.import(file) }
+				UI.messagebox(format(Strings["Added %{added} styles to your library and updated %{replaced}."], added: result[0], replaced: result[1]))
+				refresh_styles(dialog)
+				dialog.execute_script("Windowizer.setSettings(#{settings_state.to_json})")
+			end
+
 			dialog.add_action_callback("help") do |_ctx|
 				UI.messagebox(HELP_TEXT, MB_MULTILINE, "Windowizer")
 			end
@@ -464,6 +571,7 @@ module Windowizer
 				materials: materials,
 				values:    values,
 				styles:    style_list,
+				settings:  settings_state,
 				context:   selection_context
 			}
 		end
@@ -493,11 +601,61 @@ module Windowizer
 
 
 		def style_info(style)
-			{ id: style.id, name: style.name, count: WindowData.windows_with_style(style, @model).length }
+			in_model = StyleStore.find(style.id, @model)
+			{ id: style.id, name: style.name, scope: in_model ? "model" : "library",
+			  count: in_model ? WindowData.windows_with_style(style, @model).length : 0 }
 		end
 
+		# The Style list: model styles, then library styles the model doesn't
+		# have. When both have a style with the same name (but different
+		# styles), the Settings choice says whether to show both or which.
 		def style_list
-			StyleStore.all(@model).map { |s| { id: s.id, name: s.name } }
+			model = StyleStore.all(@model)
+			library = begin
+				Library.all
+			rescue Library::Problem
+				[]
+			end
+			ids = model.map(&:id)
+			lib_ids = library.map(&:id)
+			library = library.reject { |s| ids.include?(s.id) }
+			same = model.map(&:name) & library.map(&:name)
+			unless same.empty?
+				case Sketchup.read_default(PREF_SECTION, "same_name", "both")
+				when "model"   then library = library.reject { |s| same.include?(s.name) }
+				when "library" then model = model.reject { |s| same.include?(s.name) }
+				end
+				unless Sketchup.read_default(PREF_SECTION, "same_name_noted", false)
+					Sketchup.write_default(PREF_SECTION, "same_name_noted", true)
+					UI.messagebox(format(Strings["This model has a style with the same name as one in your library (%{name}). They can be different, like \"Main Entrance\" on two projects, so both are listed, under In this model and Library. The Settings tab can show just one of them."], name: same.first))
+				end
+			end
+			model.map { |s| { id: s.id, name: s.name, scope: "model", in_library: lib_ids.include?(s.id) } } +
+				library.map { |s| { id: s.id, name: s.name, scope: "library" } }
+		end
+
+		# For the Settings tab.
+		def settings_state
+			error = nil
+			count = begin
+				Library.all.length
+			rescue Library::Problem => e
+				error = e.message
+				0
+			end
+			{ folder: Library.dir, default: Library.dir == Library.default_dir, file: Library.path,
+			  exists: File.exist?(Library.path), count: count, error: error,
+			  same_name: Sketchup.read_default(PREF_SECTION, "same_name", "both") }
+		end
+
+		# Runs a library read or write, showing the problem if there is one.
+		# Returns true when it worked.
+		def library_action
+			yield
+			true
+		rescue Library::Problem => e
+			UI.messagebox(e.message)
+			false
 		end
 
 		def refresh_styles(dialog, selected = nil)

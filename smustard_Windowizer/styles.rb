@@ -73,6 +73,11 @@ module StyleStore
 		style
 	end
 
+	def self.delete(model, id)
+		dict = model.attribute_dictionary(DICT)
+		dict.delete_key(id.to_s) if dict && dict[id.to_s]
+	end
+
 	def self.rename(model, id, name)
 		style = find(id, model)
 		return nil unless style

@@ -50,6 +50,20 @@ class WindowMaker
 
 
 
+	# Deletes a model style. Its windows keep their shape but no longer
+	# follow a style. Returns how many windows that was.
+	def delete_style(style)
+		bind_model
+		windows = WindowData.windows_with_style(style, @model)
+		@model.start_operation("Delete Windowizer Style", true)
+		windows.each { |w| WindowData.set_style(w, nil) }
+		StyleStore.delete(@model, style.id)
+		@model.commit_operation
+		windows.length
+	end
+
+
+
 	# Moves windows to copies of their styles, named "Style#01" and so on,
 	# without rebuilding them. Windows that shared a style share its copy.
 	# Unstyled windows are left alone. Returns the new styles.

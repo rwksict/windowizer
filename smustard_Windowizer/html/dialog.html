@@ -75,6 +75,16 @@
 	#usestyle { display: none; margin-top: 4px; padding: 1px 8px; font-size: 12px; }
 	#usestyle.on { display: inline-block; }
 	#stylebuttons { display: none; }
+	#settingspanel { display: none; }
+	body.settings #settingspanel { display: block; }
+	body.settings #mainpanel { display: none; }
+	.style-row.two { grid-template-columns: 1fr 1fr; }
+	.style-row.three { grid-template-columns: 1fr 1fr 1fr; }
+	#settingspanel select { width: 100%; }
+	.path { font-size: 12px; word-break: break-all; padding: 2px 0; }
+	.path .tag { word-break: normal; white-space: nowrap; color: #666; }
+	.info { font-size: 12px; color: var(--muted); min-height: 1.2em; }
+	.info.warn { color: var(--warn); }
 	body.styleedit #stylebuttons { display: flex; }
 	body.styleedit #mainbuttons { display: none; }
 </style>
@@ -84,7 +94,9 @@
 <div class="tabs">
 	<button type="button" id="tabnew" class="on" data-text="New"></button>
 	<button type="button" id="tabedit" data-text="Edit"></button>
+	<button type="button" id="tabsettings" data-text="Settings"></button>
 </div>
+<div id="mainpanel">
 <div id="contextnote"><span id="contexttext"></span><span class="style" id="contextstyle"></span><button type="button" id="usestyle"></button></div>
 
 <div class="row"><label for="stylelist" data-text="Style"></label><select id="stylelist"></select></div>
@@ -131,6 +143,38 @@
 	<button type="button" id="savestyle" data-text="Save as style"></button>
 </div>
 <div id="stylehint"></div>
+<div class="style-row two">
+	<button type="button" id="addtolibrary" data-text="Add to library"></button>
+	<button type="button" id="deletestyle" data-text="Delete style"></button>
+</div>
+</div>
+
+<div id="settingspanel">
+	<h2 data-text="Library folder"></h2>
+	<div id="libfolder" class="path"></div>
+	<div id="libinfo" class="info"></div>
+	<div id="liberror" class="info warn"></div>
+	<div class="style-row three">
+		<button type="button" id="libchange" data-text="Change..."></button>
+		<button type="button" id="libdefault" data-text="Use default"></button>
+		<button type="button" id="libopen" data-text="Open folder"></button>
+	</div>
+	<h2 data-text="Same name in model and library"></h2>
+	<select id="samename">
+		<option value="both" data-text="Show both"></option>
+		<option value="model" data-text="Show the model's"></option>
+		<option value="library" data-text="Show the library's"></option>
+	</select>
+	<h2 data-text="Import and export"></h2>
+	<div class="style-row two">
+		<button type="button" id="exportstyles" data-text="Export model styles..."></button>
+		<button type="button" id="importstyles" data-text="Import into library..."></button>
+	</div>
+	<div class="buttons">
+		<button type="button" id="help2" data-text="Help"></button>
+		<button type="button" id="done2" data-text="Done"></button>
+	</div>
+</div>
 
 <script>
 // Talks to smustard_Windowizer/dialog.rb. All text is set with textContent
@@ -179,9 +223,27 @@ var Windowizer = (function () {
 		var select = $("stylelist");
 		select.textContent = "";
 		select.add(new Option(t("[custom]"), ""));
-		styles.forEach(function (s) { select.add(new Option(s.name, s.id)); });
+		[["model", t("In this model")], ["library", t("Library")]].forEach(function (g) {
+			var list = styles.filter(function (s) { return (s.scope || "model") === g[0]; });
+			if (!list.length) return;
+			var group = document.createElement("optgroup");
+			group.label = g[1];
+			list.forEach(function (s) { group.appendChild(new Option(s.name, s.id)); });
+			select.appendChild(group);
+		});
 		select.value = selected || "";
 		if (select.value !== (selected || "")) select.value = "";   // style gone
+		updateStyleButtons();
+	}
+
+	function styleById(id) {
+		return styles.filter(function (s) { return s.id === id; })[0];
+	}
+
+	function updateStyleButtons() {
+		var s = styleById($("stylelist").value);
+		$("addtolibrary").disabled = !s || (s.scope || "model") !== "model" || s.in_library;
+		$("deletestyle").disabled = !s;
 	}
 
 	function showStyle(id) {
@@ -192,6 +254,7 @@ var Windowizer = (function () {
 	// [custom] brings back the values from before a style was picked.
 	function styleChosen() {
 		var id = $("stylelist").value;
+		updateStyleButtons();
 		if (id) {
 			if (tab === "new" && !styleSource) customValues = getValues();
 			call("loadStyle", id);
@@ -278,6 +341,38 @@ var Windowizer = (function () {
 	function showTab(which) {
 		$("tabnew").classList.toggle("on", which === "new");
 		$("tabedit").classList.toggle("on", which === "edit");
+		$("tabsettings").classList.remove("on");
+		document.body.classList.remove("settings");
+	}
+
+	// The Settings tab sits over whichever of New and Edit was showing.
+	function showSettings(on) {
+		document.body.classList.toggle("settings", on);
+		$("tabsettings").classList.toggle("on", on);
+		$("tabnew").classList.toggle("on", !on && tab === "new");
+		$("tabedit").classList.toggle("on", !on && tab === "edit");
+	}
+
+	function setSettings(st) {
+		if (!st) return;
+		$("libfolder").textContent = st.folder;
+		if (st["default"]) {
+			var tag = document.createElement("span");
+			tag.className = "tag";
+			tag.textContent = " " + t("(default)");
+			$("libfolder").appendChild(tag);
+		}
+		$("libinfo").textContent = st.exists ? t("%{count} styles in the library.").replace("%{count}", st.count) : t("No library file yet. It's made when you add a style.");
+		$("liberror").textContent = st.error || "";
+		$("libdefault").disabled = !!st["default"];
+		$("samename").value = st.same_name || "both";
+	}
+
+	// SketchUp deleted a style.
+	function styleDeleted(id) {
+		if (styleSource && styleSource.id === id) styleSource = null;
+		if (styleEdit && styleEdit.id === id) { setStyleEdit(null); enterEdit(lastEdit); }
+		updateStyleButtons();
 	}
 
 	// Switches to (or stays on) the New tab. Coming back from Edit restores
@@ -369,7 +464,7 @@ var Windowizer = (function () {
 		if (tab === "edit" && !editingWindow()) {
 			setStyleEdit(style);
 			lock(false);
-			note(t("Editing a style."), style);
+			note(t(style.scope === "library" ? "Editing a library style." : "Editing a style."), style.scope === "library" ? null : style);
 		}
 	}
 
@@ -389,6 +484,7 @@ var Windowizer = (function () {
 		customValues = getValues();
 		fillStyles();
 		if (state.context) setContext(state.context);
+		setSettings(state.settings);
 		updateStyleHint();
 	}
 
@@ -438,6 +534,19 @@ var Windowizer = (function () {
 			if (styleEdit) call("styleSaveAs", styleEdit.id, getValues());
 		});
 		$("usestyle").addEventListener("click", function () { call("useStyle", this.dataset.id); });
+		$("tabsettings").addEventListener("click", function () { showSettings(true); });
+		$("tabnew").addEventListener("click", function () { showSettings(false); });
+		$("tabedit").addEventListener("click", function () { showSettings(false); });
+		$("addtolibrary").addEventListener("click", function () { if ($("stylelist").value) call("addToLibrary", $("stylelist").value); });
+		$("deletestyle").addEventListener("click", function () { if ($("stylelist").value) call("deleteStyle", $("stylelist").value); });
+		$("libchange").addEventListener("click", function () { call("chooseLibrary"); });
+		$("libdefault").addEventListener("click", function () { call("defaultLibrary"); });
+		$("libopen").addEventListener("click", function () { call("openLibrary"); });
+		$("samename").addEventListener("change", function () { call("setSameName", this.value); });
+		$("exportstyles").addEventListener("click", function () { call("exportStyles"); });
+		$("importstyles").addEventListener("click", function () { call("importStyles"); });
+		$("help2").addEventListener("click", function () { call("help"); });
+		$("done2").addEventListener("click", function () { call("done"); });
 		TEXT_FIELDS.forEach(function (id) {
 			$(id).addEventListener("keydown", function (e) {
 				if (e.key === "Enter") apply();
@@ -447,7 +556,8 @@ var Windowizer = (function () {
 	});
 
 	return { init: init, setValues: setValues, setStyles: setStyles, setMaterials: setMaterials,
-		setContext: setContext, styleLoaded: styleLoaded, getValues: getValues };
+		setContext: setContext, styleLoaded: styleLoaded, getValues: getValues,
+		setSettings: setSettings, styleDeleted: styleDeleted };
 })();
 </script>
 </body>

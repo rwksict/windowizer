@@ -146,10 +146,23 @@ class WindowMaker
 
 
 	# The style new or rebuilt windows will follow (an ID, or "" for none).
+	# A library style is copied into the model (adopt_library_style) once
+	# the operation has started, so the model carries it.
 	def use_style(style_id)
 		style = StyleStore.find(style_id, @model)
+		@copy_style = nil
+		unless style
+			style = Library.find(style_id)
+			@copy_style = style
+		end
 		@style_id = style ? style.id : ""
 		@style_name = style ? style.name : ""
+	end
+
+	def adopt_library_style
+		return unless @copy_style
+		StyleStore.write(@model, @copy_style) unless StyleStore.find(@copy_style.id, @model)
+		@copy_style = nil
 	end
 
 
@@ -249,6 +262,7 @@ class WindowMaker
 
 		@model.start_operation("Windowizer", true)
 		begin
+			adopt_library_style
 			# create_window erases and pushpulls geometry, so check each face
 			# is still there.
 			# Faces joined by soft edges (a curved wall) or at a corner make
@@ -636,6 +650,7 @@ class WindowMaker
 		values = values.merge(old.select { |k, _| WindowData::CUT_KEYS.include?(k) })
 		return nil unless load_values(values)
 		use_style(style_id)
+		adopt_library_style
 
 		geo = WindowData.geometry_for(window)
 		@entities = window.entities
