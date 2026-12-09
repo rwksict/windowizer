@@ -199,6 +199,8 @@ module Windowizer
 			  <60"       equal panes, as few as possible, none over 60"
 			  24",60",*  sizes from the outer edge to mullion centerlines;
 			             * takes what's left (24",1,2 splits it 1:2)
+			  24",<60",24"  sizes, with what's left split into as few
+			             equal panes as possible, none over 60"
 			On a curved wall, Horizontal panes divides the whole run along
 			its profile into new flat segments, one column of panes each
 			(8 makes 8 segments). Flat faces and corners are worked out

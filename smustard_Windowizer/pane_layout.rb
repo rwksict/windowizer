@@ -12,6 +12,9 @@
 #                centerlines of the mullions; * takes what's left
 #   24",1,2      a size, then what's left split 1:2 (plain numbers mixed
 #                with sizes are shares of what's left; * is a share of 1)
+#   24",<60",24" (4.5.3) sizes, with what's left split into as few equal
+#                panes as possible, none wider than 60" (one <max per
+#                field, and not with * or shares)
 #
 # Counts, proportions and <max keep the panes equal (glass to glass), as
 # before. Rows go from the bottom up and columns from left to right.
@@ -35,7 +38,7 @@ module PaneLayout
 		text = text.to_s.strip
 		return [nil, "use a whole number of 1 or more, proportions like 1,2,1, or sizes like 24\",*"] if text.empty?
 
-		if text.start_with?("<")
+		if text.start_with?("<") && !text.include?(",")
 			max = length(text[1..-1])
 			return [nil, "\"#{text}\": give a size after <, like <60\""] unless max && max > 0
 			return [Rule.new(:max, nil, nil, nil, max), nil]
@@ -50,7 +53,11 @@ module PaneLayout
 
 		terms = []
 		parts.each do |part|
-			if part == "*"
+			if part.start_with?("<")
+				max = length(part[1..-1])
+				return [nil, "\"#{part}\": give a size after <, like <60\""] unless max && max > 0
+				terms << [:max, max]
+			elsif part == "*"
 				terms << [:share, 1.0]
 			elsif part =~ UNIT
 				len = length(part)
@@ -61,6 +68,10 @@ module PaneLayout
 				return [nil, "\"#{part}\" is not a positive number"] unless share && share > 0
 				terms << [:share, share]
 			end
+		end
+		if terms.any? { |kind, _| kind == :max }
+			return [nil, "use one <size in a list, like 24\",<60\",24\""] if terms.count { |kind, _| kind == :max } > 1
+			return [nil, "a <size takes what's left, so it can't share it with * or proportions"] if terms.any? { |kind, _| kind == :share }
 		end
 		if terms.all? { |kind, _| kind == :share } && !parts.include?("*")
 			Rule.new(:shares, nil, terms.map(&:last))
@@ -83,7 +94,20 @@ module PaneLayout
 		when :shares
 			shared(rule.shares, inner_lo, inner, mull)
 		else
-			centerlines(rule.terms, inner_lo, inner_hi, outer_lo, outer_hi, mull)
+			centerlines(expand_max(rule.terms, outer_hi - outer_lo, mull), inner_lo, inner_hi, outer_lo, outer_hi, mull)
+		end
+	end
+
+	# A <max term among sizes: what the sizes leave becomes as few equal
+	# panes as possible, mullion centerlines evenly spaced, with no
+	# pane's glass wider than max.
+	def self.expand_max(terms, outer, mull)
+		return terms unless terms.any? { |k, _| k == :max }
+		left = outer - terms.select { |k, _| k == :size }.sum { |_, v| v }
+		terms.flat_map do |k, v|
+			next [[k, v]] unless k == :max
+			n = [(left / (v + mull)).ceil, 1].max
+			[[:share, 1.0]] * n
 		end
 	end
 
