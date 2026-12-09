@@ -178,13 +178,25 @@ module Windowizer
 			"Select a window, or pick a style to edit it.",
 			"Editing a style.", "Cancel", "Save and Apply", "Save as...",
 			"1 window uses it.", "%{count} windows use it.", "No windows use it yet.",
-			"These settings match the style %{name}.", "Use it"
+			"These settings match the style %{name}.", "Use it",
+			"1 face", "%{count} faces, run %{run}", "Width %{width}",
+			"Widest face %{width}", "Height %{height}"
 		]
 
 		HELP_TEXT = <<~TEXT
 			Windowizer makes storefront windows from the selected faces.
 
-			Vertical / horizontal panes: a count (3), or proportions (1,2,1).
+			Vertical panes (rows, from the bottom) and horizontal panes
+			(columns, from the left) take:
+			  3          three equal panes
+			  1,2,1      proportions
+			  <60"       equal panes, as few as possible, none over 60"
+			  24",60",*  sizes from the outer edge to mullion centerlines;
+			             * takes what's left (24",1,2 splits it 1:2)
+			On a curved wall, Horizontal panes divides the whole run along
+			its profile into new flat segments, one column of panes each
+			(8 makes 8 segments). Flat faces and corners are worked out
+			face by face.
 			Frame width: the frame's face width. Frame thickness: its depth.
 			Frame inset: how far the frame sits back from the wall face.
 			Mullion width / height: the bars between panes.
@@ -243,8 +255,28 @@ module Windowizer
 			elsif first == :window && windows.length > 1
 				{ tab: "edit", kind: "several", count: windows.length }
 			else
-				{ tab: "new" }
+				{ tab: "new", faces: face_sizes(sel.grep(Sketchup::Face).reject { |f| WindowData.find(f) }) }
 			end
+		end
+
+		# Sizes of the selected faces, to help pick pane sizes: the run
+		# (widths added up, as along a curved wall), the widest face and the
+		# tallest. Width is across the face, height up it. nil for no faces.
+		def face_sizes(faces)
+			return nil if faces.empty?
+			widths = []
+			heights = []
+			faces.each do |face|
+				axes = face.normal.axes
+				to_face = Geom::Transformation.axes(ORIGIN, axes[0], axes[1], axes[2]).inverse
+				pts = face.outer_loop.vertices.map { |v| v.position.transform(to_face) }
+				widths << pts.map(&:x).max - pts.map(&:x).min
+				heights << pts.map(&:y).max - pts.map(&:y).min
+			rescue StandardError
+				next   # only a hint; never let it break the dialog
+			end
+			return nil if widths.empty?
+			{ count: faces.length, run: widths.sum.to_l.to_s, widest: widths.max.to_l.to_s, height: heights.max.to_l.to_s }
 		end
 
 		def show_dialog

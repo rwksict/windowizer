@@ -165,8 +165,10 @@ class WindowMaker
 
 		@vpanes = @values["vpanes"].to_s.strip
 		@hpanes = @values["hpanes"].to_s.strip
-		errors << "vertical panes: #{pane_error(@vpanes)}" if pane_error(@vpanes)
-		errors << "horizontal panes: #{pane_error(@hpanes)}" if pane_error(@hpanes)
+		@vrule, problem = PaneLayout.parse(@vpanes)
+		errors << "vertical panes: #{problem}" if problem
+		@hrule, problem = PaneLayout.parse(@hpanes)
+		errors << "horizontal panes: #{problem}" if problem
 
 		lengths = {}
 		%w(framewidth framethickness frameinset mullwidth mullheight glassinset glassthickness maxwallthickness).each do |id|
@@ -257,6 +259,10 @@ class WindowMaker
 				cluster.length == 1 ? create_window(cluster[0]) : create_facet_window(cluster)
 			end
 			@model.commit_operation
+		rescue PaneLayout::NoRoom => e
+			@model.abort_operation
+			UI.messagebox(e.message)
+			return nil
 		rescue Exception => e
 			@model.abort_operation
 			UI.messagebox("Windowizer could not create the window:\n#{e.message}")
@@ -503,55 +509,16 @@ class WindowMaker
 			maxy ? (maxy = pt.y if pt.y > maxy) : (maxy = pt.y)
 		end
 
-		x = minx
-		y = miny
-
-		dx = maxx - minx
-		dy = maxy - miny
-
+		# Where the glass goes (pane_layout.rb). Sizes in the pane fields are
+		# measured from the opening's outer edge, the frame face outline.
+		outer = @points.map { |p| p.transform(towcs) }
+		cols = PaneLayout.spans(@hrule, minx, maxx, outer.map(&:x).min, outer.map(&:x).max, @mullwidth.to_f)
+		rows = PaneLayout.spans(@vrule, miny, maxy, outer.map(&:y).min, outer.map(&:y).max, @mullheight.to_f)
 		@igpoints = []
-
-	#	bounds = [Geom::Point3d.new(minx,miny,0),Geom::Point3d.new(maxx,miny,0),Geom::Point3d.new(maxx,maxy,0),Geom::Point3d.new(minx,maxy,0)]
-	#	@igents.add_face(bounds)
-
-		vp = nil
-		hp = nil
-
-		if @vpanes.class == String	&& @vpanes.include?(",")							# PROPORTIONAL SPACING ROWS
-			vp = @vpanes.split(",").collect{|i| i.to_f.abs}
-		else
-			vp = @vpanes.to_i.abs
-		end
-#		puts vp
-
-		if @hpanes.class == String	&& @hpanes.include?(",")						# PROPORTIONAL SPACING COLUMNS
-			hp = (@hpanes.split(",")).collect{|i| i.to_f.abs}
-		else
-			hp = @hpanes.to_i.abs
-		end
-#		puts hp
-
-		@ybottom = miny
-
-	#	CALCULATE THE ROWS AND COLUMNS
-
-		if vp.class == Array
-			#vp = vp.collect{|row| row=row.to_i.abs}
-			rows = vp.length
-			vunit = ((dy - ((rows -1) * @mullheight)) / vp.sum.to_f)
-			vp.each do |row|
-				@ytop = @ybottom + (vunit * row)
-				create_row(hp,x,dx,fromwcs)
-				@ybottom = @ytop + @mullheight
-			end
-		else
-			rows = vp.to_i
-			vunit = ((dy - ((rows - 1) * @mullheight)) / rows)
-			0.upto(rows-1) do |row|
-				@ytop = @ybottom + vunit
-			#	puts "@ybottom = #{@ybottom}\n@ytop = #{@ytop}"
-				create_row(hp,x,dx,fromwcs)
-				@ybottom = @ytop + @mullheight
+		rows.each do |y0, y1|
+			cols.each do |x0, x1|
+				pane = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+				@igpoints << pane.map { |px, py| Geom::Point3d.new(px, py, 0).transform(fromwcs) }
 			end
 		end
 
@@ -633,29 +600,6 @@ class WindowMaker
 	end
 
 
-	def create_row(hp,x,dx,fromwcs)
-		if hp.class == Array
-			cols = hp.length
-			unit = ((dx - ((cols - 1) * @mullwidth)) / hp.sum)
-			hp.each_with_index do |col,i|
-				width = col.abs * unit	# proportions can be decimals (1.5,1)
-				panepoints = [Geom::Point3d.new(x,@ybottom,0),Geom::Point3d.new(x+width,@ybottom,0),Geom::Point3d.new(x+width,@ytop,0),Geom::Point3d.new(x,@ytop,0)]
-				@igpoints << panepoints.collect{|pt| pt.transform(fromwcs)}
-				x += (width + @mullwidth)
-			end
-		else
-			hp = hp.to_i.abs
-			width = (dx - ((hp - 1) * @mullwidth)) / hp
-			0.upto(hp - 1) do |i|
-				panepoints = [Geom::Point3d.new(x,@ybottom,0),Geom::Point3d.new(x+width,@ybottom,0),Geom::Point3d.new(x+width,@ytop,0),Geom::Point3d.new(x,@ytop,0)]
-				@igpoints << panepoints.collect{|pt| pt.transform(fromwcs)}
-				x += width + @mullwidth
-			end
-		end
-	end
-
-
-
 	# Rebuilds an existing window (WindowData::Window) with new dialog
 	# values, in place, as one undo step. The wall opening is kept as it is,
 	# so the cut-related values (frame inset, front side only, join corners)
@@ -669,6 +613,10 @@ class WindowMaker
 		begin
 			rebuilt = rebuild_in_place(window, values, style_id)
 			rebuilt ? @model.commit_operation : @model.abort_operation
+		rescue PaneLayout::NoRoom => e
+			@model.abort_operation
+			UI.messagebox(e.message)
+			return nil
 		rescue Exception => e
 			@model.abort_operation
 			UI.messagebox("Windowizer could not rebuild the window:\n#{e.message}")
@@ -769,16 +717,6 @@ class WindowMaker
 
 	# Pane counts are a whole number ("3") or proportions ("1,2,1").
 	# Returns an error message, or nil if the value is fine.
-	def pane_error(text)
-		if text.include?(",")
-			parts = text.split(",").map(&:strip)
-			bad = parts.find { |part| !(Float(part) rescue false) || Float(part) <= 0 }
-			bad ? "\"#{bad}\" is not a positive number" : nil
-		else
-			n = Integer(text, 10) rescue nil
-			(n && n >= 1) ? nil : "use a whole number of 1 or more, or proportions like 1,2,1"
-		end
-	end
 
 
 

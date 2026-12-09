@@ -70,13 +70,16 @@ class WindowMaker
 		facets = faces.map do |face|
 			outline = face_outline(face)
 			mine = joins & face.edges
-			shared = outline.each_index.map do |i|
+			mids = outline.each_index.map do |i|
 				a = outline[i]
 				b = outline[(i + 1) % outline.length]
-				mid = Geom::Point3d.new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0)
-				mine.any? { |e| on_edge?(mid, e) }
+				Geom::Point3d.new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0)
 			end
-			{ outline: outline, normal: face.normal, center: face_center(face, outline), shared: shared, face: face }
+			shared = mids.map { |mid| mine.any? { |e| on_edge?(mid, e) } }
+			# Soft or smooth seams join a surface (a curved wall); hard ones
+			# are corners.
+			soft = mids.map { |mid| mine.any? { |e| (e.soft? || e.smooth?) && on_edge?(mid, e) } }
+			{ outline: outline, normal: face.normal, center: face_center(face, outline), shared: shared, soft: soft, face: face }
 		end
 
 		# Bounded: the faces sit inside a wall face (two or more edges of the
@@ -175,6 +178,15 @@ class WindowMaker
 	# window group) and stores data on it. Also used by Edit. Leaves @frame
 	# set to the window group (or the first facet's frame when ungrouped).
 	def build_facet_window(facets, bounded, data)
+		# Each surface (facets joined by soft seams, like a curved wall) is
+		# divided along its profile by Horizontal panes, one column of panes
+		# per new chord. Facets on their own (corners) keep their own layout.
+		hrule = @hrule
+		one = PaneLayout::Rule.new(:count, 1)
+		facets = surfaces(facets).flat_map do |group|
+			chords = group.length > 1 ? resample_run(group) : nil
+			chords ? chords.map { |c| c.merge(chord: true) } : group
+		end
 		inset = @frameinset.to_f
 		outlines = (bounded && inset != 0) ? into_wall(facets, facets.map { inset }) :
 			facets.map { |f| f[:outline] }
@@ -187,10 +199,12 @@ class WindowMaker
 				@entities = holder ? holder.entities : outer
 				@points = outlines[i].map { |pt| Geom::Point3d.new(pt.x, pt.y, pt.z) }
 				@axes = f[:normal].axes
+				@hrule = f[:chord] ? one : hrule
 				built << build_window(f[:normal].reverse, bounded, f[:center], nil, f[:shared])
 			end
 		ensure
 			@entities = outer
+			@hrule = hrule
 		end
 
 		if holder
@@ -204,6 +218,157 @@ class WindowMaker
 			built.each { |frame, _face| frame.explode }
 			@frame = nil
 		end
+	end
+
+
+
+	# Re-divides a curved run of facets along the wall (Rick's PathCopy
+	# idea): the run's bottom and top edges are walked as one profile, the
+	# Horizontal panes rule (any kind: 8 makes 8 segments) is applied to
+	# its whole length, and each division becomes a new flat facet (a
+	# chord) with one pane column. The run's two ends stay where they are.
+	# Returns the new facets, or nil (per-facet layout) when the facets
+	# aren't a single row of four-sided faces side by side, or the run
+	# turns a corner (a chord would cut across it).
+	def resample_run(facets)
+		return nil unless @hrule
+		sides = run_sides(facets)
+		return nil unless sides
+
+		# Arc length along the bottom of the run.
+		dist = [0.0]
+		sides.each_cons(2) { |a, b| dist << dist.last + a[0].distance(b[0]).to_f }
+		length = dist.last
+		return nil unless length > SAME_POINT
+
+		# Glass spans along the run, then the mullion centerlines between.
+		fw = @framewidth.to_f
+		spans = PaneLayout.spans(@hrule, fw, length - fw, 0.0, length, @mullwidth.to_f)
+		lines = spans.each_cons(2).map { |a, b| (a[1] + b[0]) / 2.0 }
+		lines.select! { |s| s > SAME_POINT && s < length - SAME_POINT }
+
+		at = lambda do |s|
+			i = (0...dist.length - 1).find { |k| s <= dist[k + 1] } || dist.length - 2
+			f = (dist[i + 1] - dist[i]) > 0 ? (s - dist[i]) / (dist[i + 1] - dist[i]) : 0.0
+			bottom = lerp(sides[i][0], sides[i + 1][0], f)
+			top = lerp(sides[i][1], sides[i + 1][1], f)
+			[bottom, top, sides[i][2] || sides[i + 1][2]]
+		end
+		cuts = [sides.first] + lines.map { |s| at.call(s) } + [sides.last]
+		last = cuts.length - 2
+		# A run end that meets a corner gets half a mullion, like any seam.
+		start_shared = sides.first[3]
+		end_shared = sides.last[3]
+
+		(0..last).map do |k|
+			b0, t0 = cuts[k]
+			b1, t1 = cuts[k + 1]
+			ref = at.call((k == 0 ? 0.0 : lines[k - 1]) / 2.0 + (k == last ? length : lines[k]) / 2.0)[2]
+			outline = [b0, b1, t1, t0]
+			# sides of [b0, b1, t1, t0]: bottom, right, top, left
+			shared = [false, k != last || end_shared, false, k != 0 || start_shared]
+			normal = (b1 - b0).cross(t0 - b0).normalize
+			if normal.dot(ref) < 0
+				outline = [b1, b0, t0, t1]
+				shared = [false, k != 0 || start_shared, false, k != last || end_shared]
+				normal = normal.reverse
+			end
+			center = Geom::Point3d.new(outline.sum(&:x) / 4.0, outline.sum(&:y) / 4.0, outline.sum(&:z) / 4.0)
+			{ outline: outline, normal: normal, center: center, shared: shared }
+		end
+	end
+
+
+
+	# The sides of a run of facets in order along the wall: the two ends and
+	# the seams between, each [bottom, top, normal of the facet after it].
+	# nil when the facets aren't four-sided, don't form one chain, or a
+	# seam isn't upright.
+	def run_sides(facets)
+		count = facets.length
+		return nil unless count >= 2 && facets.all? { |f| f[:outline].length == 4 }
+		same = ->(a, b) { a.distance(b) < SAME_POINT }
+		seams = {}
+		links = Array.new(count) { [] }
+		count.times do |i|
+			(i + 1...count).each do |j|
+				common = facets[i][:outline].select { |p| facets[j][:outline].any? { |q| same.(p, q) } }
+				return nil if common.length > 2
+				next unless common.length == 2
+				links[i] << j
+				links[j] << i
+				seams[[i, j]] = seams[[j, i]] = common
+			end
+		end
+		ends = (0...count).select { |i| links[i].length == 1 }
+		return nil unless ends.length == 2 && links.all? { |l| l.length.between?(1, 2) }
+
+		order = [ends[0]]
+		until order.length == count
+			nxt = links[order.last].find { |j| !order.include?(j) }
+			return nil unless nxt
+			order << nxt
+		end
+
+		upright = ->(pair) { pair.sort_by(&:z) }
+		# An end side: the facet's corners off the seam, and whether that
+		# edge is shared (with a corner facet next to the run).
+		end_side = lambda do |i, seam|
+			outline = facets[i][:outline]
+			pts = outline.reject { |p| seam.any? { |q| same.(p, q) } }
+			k = outline.each_index.find { |j| pts.any? { |p| same.(p, outline[j]) } && pts.any? { |p| same.(p, outline[(j + 1) % 4]) } }
+			upright.(pts) + [facets[i][:normal], k ? facets[i][:shared][k] : false]
+		end
+		sides = [end_side.(order[0], seams[[order[0], order[1]]])]
+		order.each_cons(2) { |a, b| sides << upright.(seams[[a, b]]) + [facets[b][:normal]] }
+		sides << end_side.(order[-1], seams[[order[-2], order[-1]]])
+		return nil unless sides.all? { |b, t, _| b && t && (t.z - b.z) > SAME_POINT }
+		sides
+	end
+
+	# Splits facets into surfaces: groups joined by soft seams. Windows
+	# from before 4.5.1 didn't record which seams were soft; for them a
+	# seam turning less than 45 degrees counts as soft.
+	CORNER = 45.0 * Math::PI / 180
+
+	def surfaces(facets)
+		count = facets.length
+		same = ->(a, b) { a.distance(b) < SAME_POINT }
+		soft_seam = lambda do |i, j|
+			f = facets[i]
+			common = f[:outline].select { |p| facets[j][:outline].any? { |q| same.(p, q) } }
+			return false unless common.length == 2
+			if f[:soft]
+				n = f[:outline].length
+				k = (0...n).find { |e| [f[:outline][e], f[:outline][(e + 1) % n]].all? { |p| common.any? { |q| same.(p, q) } } }
+				k ? f[:soft][k] : false
+			else
+				f[:normal].angle_between(facets[j][:normal]) < CORNER
+			end
+		end
+		group_of = Array.new(count)
+		groups = []
+		count.times do |start|
+			next if group_of[start]
+			group = []
+			queue = [start]
+			group_of[start] = groups.length
+			until queue.empty?
+				i = queue.shift
+				group << i
+				count.times do |j|
+					next if group_of[j] || !soft_seam.(i, j)
+					group_of[j] = groups.length
+					queue << j
+				end
+			end
+			groups << group.sort
+		end
+		groups.map { |g| g.map { |i| facets[i] } }
+	end
+
+	def lerp(a, b, f)
+		Geom::Point3d.new(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f)
 	end
 
 
