@@ -7,6 +7,7 @@ require 'sketchup.rb'
 
 Sketchup.require File.join(__dir__, 'helpers')
 Sketchup.require File.join(__dir__, 'window_data')
+Sketchup.require File.join(__dir__, 'styles')
 Sketchup.require File.join(__dir__, 'window_maker')
 Sketchup.require File.join(__dir__, 'facet_window')
 Sketchup.require File.join(__dir__, 'style_manager')
@@ -41,7 +42,7 @@ module Windowizer
 	def self.pick_up(window)
 		PaintTool.sample = {
 			values: WindowMaker.new_for_tool.last_values.merge(window.values),
-			style: window.style_name
+			style: (style = window.style) ? style.id : ""
 		}
 	end
 
@@ -106,6 +107,13 @@ module Windowizer
 					sub.add_item('Convert Windowizer 3 Window') { convert_v3(window) }
 				end
 				sub.add_item('Pick Up Windowizer Settings') { pick_up(window) }
+				if window.editable? && window.style
+					sub.add_item('Select Same Style') { WindowMaker.new_for_tool.select_same_style(window) }
+				end
+			end
+			styled = windows.select { |w| w.editable? && w.style }
+			unless styled.empty?
+				sub.add_item('Make Unique') { WindowMaker.new_for_tool.make_unique(styled) }
 			end
 			if PaintTool.sample
 				sub.add_item('Apply Windowizer Settings') { apply_sample(Sketchup.active_model.selection) }

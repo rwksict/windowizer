@@ -103,8 +103,8 @@ module Windowizer
 
 		def update_status
 			text = if PaintTool.sample
-				style = PaintTool.sample[:style].to_s
-				picked = style.empty? ? Strings["settings picked up"] : "#{Strings["Style:"]} #{style}"
+				style = StyleStore.find(PaintTool.sample[:style])
+				picked = style ? "#{Strings["Style:"]} #{style.name}" : Strings["settings picked up"]
 				"#{Strings["Click a face or window to apply."]} (#{picked})  #{Strings["Alt-click a window to pick up its settings."]}"
 			else
 				Strings["Alt-click (Command-click on Mac) a window to pick up its settings."]

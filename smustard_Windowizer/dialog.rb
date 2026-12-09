@@ -164,7 +164,7 @@ module Windowizer
 			"Frame inset", "Frame material", "Mullion width", "Mullion height",
 			"Glass inset", "Glass thickness", "Glass material", "Max wall thickness",
 			"Make group", "Front side only", "Join corners", "Apply", "Done", "Help",
-			"Save as style", "Load from style", "Styles", "Style name",
+			"Save as style", "Style", "[custom]", "Styles", "Style name",
 			"Select one or more faces first.",
 			"A style with this name will be replaced.",
 			"(new)",
@@ -174,7 +174,11 @@ module Windowizer
 			"Editing several windows at once is coming in Windowizer 5. Select one window.",
 			"Windowizer 3 window. Right-click it and choose Convert Windowizer 3 Window to rebuild it.",
 			"Frame inset, Front side only and Join corners can't change while editing; they set the wall opening.",
-			"Style:"
+			"Style:",
+			"Select a window, or pick a style to edit it.",
+			"Editing a style.", "Cancel", "Save and Apply", "Save as...",
+			"1 window uses it.", "%{count} windows use it.", "No windows use it yet.",
+			"These settings match the style %{name}.", "Use it"
 		]
 
 		HELP_TEXT = <<~TEXT
@@ -201,6 +205,17 @@ module Windowizer
 			set the wall opening. Select faces (or switch to New) to get your own values
 			back.
 
+			Styles: a style is a named set of values kept in the model. Pick
+			one in the Style list to fill in its values; windows built with
+			it follow it. Changing a value switches the list back to
+			[custom], and picking [custom] brings back your own values. Change a styled window and
+			Apply asks whether to change the style for all its windows, or
+			just this one (it gets its own copy of the style, like
+			"Storefront A#01"). With no window selected, pick a style on the
+			Edit tab to change it: Save and Apply rebuilds its windows, and
+			Save as... makes a new style. Right-click a window for Make
+			Unique and Select Same Style.
+
 			Paint tool: Alt-click (Command on Mac) a window to pick up its
 			settings, then click faces or windows to apply them.
 		TEXT
@@ -221,7 +236,10 @@ module Windowizer
 			if first == :window && windows.length == 1
 				w = windows.first
 				@@edit_window = w
-				{ tab: "edit", kind: w.kind.to_s, values: last_values.merge(w.values), style: w.style_name }
+				style = w.style(model)
+				match = style ? nil : matching_style(w)
+				{ tab: "edit", kind: w.kind.to_s, values: last_values.merge(w.values),
+				  style: style && style_info(style), match: match && style_info(match) }
 			elsif first == :window && windows.length > 1
 				{ tab: "edit", kind: "several", count: windows.length }
 			else
@@ -241,7 +259,7 @@ module Windowizer
 				scrollable:      true,
 				resizable:       true,
 				width:           360,
-				height:          780,
+				height:          830,
 				min_width:       300,
 				min_height:      400,
 				style:           UI::HtmlDialog::STYLE_DIALOG
@@ -279,15 +297,19 @@ module Windowizer
 				dialog.execute_script("Windowizer.init(#{dialog_state.to_json})")
 			end
 
-			dialog.add_action_callback("apply") do |_ctx, values, tab, style_name|
+			dialog.add_action_callback("apply") do |_ctx, values, tab, style_id|
+				bind_model
+				style_id = style_id.to_s
 				if tab == "edit"
 					if @@edit_window && @@edit_window.valid? && @@edit_window.editable?
-						rebuilt = rebuild_window(@@edit_window, values, style_name)
+						rebuilt = edit_window_apply(@@edit_window, values, style_id)
 						if rebuilt
 							@@edit_window = rebuilt
 							# Keep the rebuilt window selected, so the tab stays on Edit.
 							@model.selection.clear
-							@model.selection.add(rebuilt.holder)
+							@model.selection.add(window_pieces(rebuilt))
+							refresh_styles(dialog)
+							dialog.execute_script("Windowizer.setContext(#{selection_context.to_json})")
 						end
 					else
 						UI.messagebox(Strings["Select a window to edit it."])
@@ -295,24 +317,87 @@ module Windowizer
 				elsif Sketchup.active_model.selection.grep(Sketchup::Face).empty?
 					UI.messagebox(Strings["Select one or more faces first."])
 				else
-					apply(values, style_name)
+					apply(values, style_id)
 				end
 			end
 
+			# New tab: Save as style. Replacing a style that windows use
+			# rebuilds them, so a style never disagrees with its windows.
 			dialog.add_action_callback("saveStyle") do |_ctx, name, values|
 				bind_model
 				name = name.to_s.strip
 				next if name.empty?
-				@model.start_operation("Save Windowizer Style", true)
-				saved = add_style(name, @@idset.map { |id| values[id].to_s })
-				@model.commit_operation
-				dialog.execute_script("Windowizer.setStyles(#{styles.sort.to_json}, #{name.to_json})") if saved
+				existing = StyleStore.find_by_name(name, @model)
+				if existing
+					count = WindowData.windows_with_style(existing, @model).length
+					question = count > 0 ?
+						format(Strings["The style %{name} is used by %{count} windows. Replace it and rebuild them?"], name: name, count: count) :
+						format(Strings["Replace the style %{name}?"], name: name)
+					next unless UI.messagebox(question, MB_YESNO) == IDYES
+					next unless update_style(existing, values)
+					style = existing
+				else
+					style = new_style(name, values)
+					next unless style
+				end
+				style_loaded(dialog, StyleStore.find(style.id, @model))
 			end
 
-			dialog.add_action_callback("loadStyle") do |_ctx, name|
+			dialog.add_action_callback("loadStyle") do |_ctx, id|
 				bind_model
-				data = styledata(name)
-				dialog.execute_script("Windowizer.styleLoaded(#{name.to_json}, #{values_hash(data).to_json})") if data
+				style = StyleStore.find(id, @model)
+				style_loaded(dialog, style) if style
+			end
+
+			# Edit tab with no window: Save and Apply.
+			dialog.add_action_callback("styleSaveApply") do |_ctx, id, values|
+				bind_model
+				style = StyleStore.find(id, @model)
+				next unless style
+				count = WindowData.windows_with_style(style, @model).length
+				if count > 0
+					question = format(Strings["Update the style %{name} and rebuild its %{count} windows?"], name: style.name, count: count)
+					next unless UI.messagebox(question, MB_YESNO) == IDYES
+				end
+				next unless update_style(style, values)
+				style_loaded(dialog, StyleStore.find(style.id, @model))
+			end
+
+			# Edit tab with no window: Save as... always asks for a new name.
+			dialog.add_action_callback("styleSaveAs") do |_ctx, id, values|
+				bind_model
+				old = StyleStore.find(id, @model)
+				suggestion = old ? StyleStore.unique_name(@model, old.name) : ""
+				name = nil
+				loop do
+					answer = UI.inputbox([Strings["Style name"]], [suggestion], Strings["Save as..."])
+					break unless answer
+					candidate = answer[0].to_s.strip
+					if candidate.empty?
+						next
+					elsif StyleStore.find_by_name(candidate, @model)
+						UI.messagebox(format(Strings["A style named %{name} already exists. Choose another name."], name: candidate))
+						suggestion = candidate
+					else
+						name = candidate
+						break
+					end
+				end
+				next unless name
+				style = new_style(name, values)
+				style_loaded(dialog, style) if style
+			end
+
+			# Edit tab: an unstyled window whose values match a style.
+			dialog.add_action_callback("useStyle") do |_ctx, id|
+				bind_model
+				style = StyleStore.find(id, @model)
+				window = @@edit_window
+				next unless style && window && window.valid?
+				@model.start_operation("Use Windowizer Style", true)
+				WindowData.set_style(window, style)
+				@model.commit_operation
+				dialog.execute_script("Windowizer.setContext(#{selection_context.to_json})")
 			end
 
 			dialog.add_action_callback("help") do |_ctx|
@@ -326,6 +411,18 @@ module Windowizer
 
 
 
+		# Brings an open dialog up to date after a change made outside it
+		# (Make Unique, Select Same Style).
+		def self.refresh_dialog
+			dialog = @@dialog
+			return unless dialog && dialog.visible?
+			maker = new_for_tool
+			maker.refresh_styles(dialog)
+			dialog.execute_script("Windowizer.setContext(#{maker.selection_context.to_json})")
+		end
+
+
+
 		# Everything the page needs to draw itself.
 		def dialog_state
 			values = last_values
@@ -334,9 +431,51 @@ module Windowizer
 				text:      Hash[UI_TEXT.map { |t| [t, Strings[t]] }],
 				materials: materials,
 				values:    values,
-				styles:    styles.sort,
+				styles:    style_list,
 				context:   selection_context
 			}
+		end
+
+
+
+		# Edit tab, Apply on one window. A window that follows a style and
+		# now has different values asks whether to change the style for all
+		# its windows or make this one unique. style_id is the style the page
+		# says the values still match ("" when they were changed).
+		def edit_window_apply(window, values, style_id)
+			style = window.style(@model)
+			return rebuild_window(window, values, style_id) unless style && style_id.empty?
+
+			count = WindowData.windows_with_style(style, @model).length
+			question = format(Strings["Change the style %{name}?\n\nYes: change the style and rebuild all %{count} windows that use it.\nNo: change just this window. It gets its own copy of the style, %{copy}."],
+				name: style.name, count: count, copy: StyleStore.unique_name(@model, style.name))
+			case UI.messagebox(question, MB_YESNOCANCEL)
+			when IDYES
+				return nil unless update_style(style, values)
+				WindowData.find_all([window.holder]).first || WindowData.all_windows(@model).find { |w| w.id == window.id }
+			when IDNO
+				rebuild_as_unique(window, values)
+			end
+		end
+
+
+
+		def style_info(style)
+			{ id: style.id, name: style.name, count: WindowData.windows_with_style(style, @model).length }
+		end
+
+		def style_list
+			StyleStore.all(@model).map { |s| { id: s.id, name: s.name } }
+		end
+
+		def refresh_styles(dialog, selected = nil)
+			dialog.execute_script("Windowizer.setStyles(#{style_list.to_json}, #{selected.to_json})")
+		end
+
+		# Shows a style's values in the page, as the style now being used.
+		def style_loaded(dialog, style)
+			refresh_styles(dialog, style.id)
+			dialog.execute_script("Windowizer.styleLoaded(#{style_info(style).to_json}, #{style.values.to_json})")
 		end
 
 

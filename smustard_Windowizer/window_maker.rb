@@ -113,8 +113,6 @@ class WindowMaker
 	# joined by soft or smooth edges, like a curved wall, always join.)
 	@@joincorners = "Yes"
 
-	@@styles = {} unless defined?(@@styles)
-
 	attr_accessor :mullwidth, :mullheight, :glassthickness, :framethickness, :framematerial, :glassmaterial, :values
 
 
@@ -136,35 +134,22 @@ class WindowMaker
 
 
 
-	# Points this object at the active model and loads the styles saved in
-	# it. Called again by each dialog action, because the user may have
-	# switched models (Mac) while the dialog was open.
+	# Points this object at the active model, and copies in styles saved by
+	# older versions. Called again by each dialog action, because the user
+	# may have switched models (Mac) while the dialog was open.
 	def bind_model
 		@model = Sketchup.active_model
 		@sel = @model.selection
-		@dict = @model.attribute_dictionary("Windowizer4styles")
-		if @dict
-			get_existing_styles()
-		else
-			@dict = @model.attribute_dictionary("Windowizer4styles", true)
-			check_volatile_styles()
-		end
+		StyleStore.migrate(@model)
 	end
 
 
 
-	def check_volatile_styles()
-		@@styles.each_pair do |style,data|
-			@dict[style] = data unless @dict[style]
-		end
-	end
-
-
-
-	def get_existing_styles()
-		@dict.each_pair do |style,data|
-			@@styles[style] = data
-		end
+	# The style new or rebuilt windows will follow (an ID, or "" for none).
+	def use_style(style_id)
+		style = StyleStore.find(style_id, @model)
+		@style_id = style ? style.id : ""
+		@style_name = style ? style.name : ""
 	end
 
 
@@ -227,11 +212,11 @@ class WindowMaker
 
 
 	# values: Hash of dialog field id => string, sent by the dialog.
-	def apply(values, style_name = "")
+	def apply(values, style_id = "")
 		bind_model
 		return unless load_values(values)
 		save_last_values(values)
-		@style_name = style_name.to_s
+		use_style(style_id)
 		create_windows(@sel.grep(Sketchup::Face))
 	end
 
@@ -239,10 +224,10 @@ class WindowMaker
 
 	# Builds windows on the given faces with these values (paint tool and
 	# the Apply Windowizer Settings menu item).
-	def apply_to_faces(faces, values, style_name = "")
+	def apply_to_faces(faces, values, style_id = "")
 		bind_model
 		return unless load_values(values)
-		@style_name = style_name.to_s
+		use_style(style_id)
 		create_windows(faces)
 	end
 
@@ -395,7 +380,7 @@ class WindowMaker
 #		puts "active_entities = #{Sketchup.active_model.active_entities}"
 #		puts "stored variable @entities = #{@entities}"
 		data = {
-			id: WindowData.new_id, values: @values, style_name: @style_name,
+			id: WindowData.new_id, values: @values, style_id: @style_id, style_name: @style_name,
 			outline: outline, normal: normal, center: vpt, bounded: bounded, cut: cut
 		}
 		build_window(v1, bounded, vpt, data)
@@ -673,39 +658,51 @@ class WindowMaker
 
 	# Rebuilds an existing window (WindowData::Window) with new dialog
 	# values, in place, as one undo step. The wall opening is kept as it is,
-	# so the cut-related values (frame inset, front side only) keep the
-	# window's own. Returns the rebuilt Window, or nil.
-	def rebuild_window(window, values, style_name = "")
+	# so the cut-related values (frame inset, front side only, join corners)
+	# keep the window's own. style_id is the style it will follow ("" for
+	# none). Returns the rebuilt Window, or nil.
+	def rebuild_window(window, values, style_id = "")
 		bind_model
 		return nil unless window && window.valid? && window.editable?
-		old = window.values
-		values = values.merge(old.select { |k, _| WindowData::CUT_KEYS.include?(k) })
-		return nil unless load_values(values)
-		@style_name = style_name.to_s
-
-		geo = WindowData.geometry_for(window)
 		@model.start_operation("Edit Windowizer Window", true)
-		data = nil
+		rebuilt = nil
 		begin
-			@entities = window.entities
-			data = {
-				id: window.id, values: @values, style_name: @style_name,
-				outline: geo[:outline], normal: geo[:normal], center: geo[:center],
-				bounded: geo[:bounded], cut: geo[:cut], facets: geo[:facets]
-			}
-			WindowData.remove(window)
-			if geo[:facets]
-				build_facet_window(geo[:facets], geo[:bounded], data)
-			else
-				@points = geo[:outline].map { |pt| Geom::Point3d.new(pt.x, pt.y, pt.z) }
-				@axes = geo[:normal].axes
-				build_window(geo[:normal].reverse, geo[:bounded], geo[:center], data)
-			end
-			@model.commit_operation
+			rebuilt = rebuild_in_place(window, values, style_id)
+			rebuilt ? @model.commit_operation : @model.abort_operation
 		rescue Exception => e
 			@model.abort_operation
 			UI.messagebox("Windowizer could not rebuild the window:\n#{e.message}")
 			raise
+		end
+		rebuilt
+	end
+
+
+
+	# rebuild_window without its own operation, for rebuilding several
+	# windows as one undo step. Returns the rebuilt Window, or nil when the
+	# values aren't valid (after saying why).
+	def rebuild_in_place(window, values, style_id = "")
+		return nil unless window && window.valid? && window.editable?
+		old = window.values
+		values = values.merge(old.select { |k, _| WindowData::CUT_KEYS.include?(k) })
+		return nil unless load_values(values)
+		use_style(style_id)
+
+		geo = WindowData.geometry_for(window)
+		@entities = window.entities
+		data = {
+			id: window.id, values: @values, style_id: @style_id, style_name: @style_name,
+			outline: geo[:outline], normal: geo[:normal], center: geo[:center],
+			bounded: geo[:bounded], cut: geo[:cut], facets: geo[:facets]
+		}
+		WindowData.remove(window)
+		if geo[:facets]
+			build_facet_window(geo[:facets], geo[:bounded], data)
+		else
+			@points = geo[:outline].map { |pt| Geom::Point3d.new(pt.x, pt.y, pt.z) }
+			@axes = geo[:normal].axes
+			build_window(geo[:normal].reverse, geo[:bounded], geo[:center], data)
 		end
 		if @makegroup == "Yes"
 			WindowData.find(@frame)
