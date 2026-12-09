@@ -13,6 +13,8 @@ Usage :         select faces, set preferences,
 Date :          2008-10-24
 Type :		tool
 History:
+	4.4.0 (2026/12/08)	- Edit: right-click a window to change its settings and rebuild it
+								- Inherit: right-click a window to load its settings into the dialog
 	4.3.1 (2026/12/08)	- removed the 4.3.0 rectangle shortcut (wrong geometry)
 								- fixed the dialog error when reading saved settings
 	4.3.0 (2026/12/08)	- faster: rectangular openings skip the intersect step
@@ -74,6 +76,7 @@ To Do List:
 
 
 require 'sketchup.rb'
+require 'json'
 
 
 module Smustard
@@ -116,9 +119,15 @@ class WindowMaker
 
 
 
-	def initialize
+	# WindowMaker.new opens the dialog. Tools and menu commands that only
+	# build or rebuild windows use WindowMaker.new_for_tool.
+	def initialize(mode = nil)
 		bind_model
-		show_dialog
+		show_dialog unless mode == :headless
+	end
+
+	def self.new_for_tool
+		new(:headless)
 	end
 
 
@@ -156,9 +165,9 @@ class WindowMaker
 
 
 
-	# values: Hash of dialog field id => string, sent by the dialog.
-	def apply(values)
-		bind_model
+	# Checks the dialog values and copies them into instance variables.
+	# Shows one message listing any problems and returns false.
+	def load_values(values)
 		@values = values
 
 		# CHECK EVERY VALUE BEFORE CHANGING THE MODEL
@@ -184,7 +193,7 @@ class WindowMaker
 
 		unless errors.empty?
 			UI.messagebox("Please fix these values:\n\n" + errors.join("\n"))
-			return
+			return false
 		end
 
 		@framewidth = lengths["framewidth"]
@@ -201,42 +210,64 @@ class WindowMaker
 
 		@maxwallthickness = lengths["maxwallthickness"]
 		@@maxwallthickness = @maxwallthickness
-		save_last_values(values)
 		@makegroup = @values["makegroup"]
 		@frontonly = @values["frontonly"]
 
 		@makegroup = "Yes" unless @makegroup=="No"
 		@frontonly = "No" unless @frontonly=="Yes"
 
-		if @sel.length>0
+		true
+	end
 
-			# Collect the faces first: create_window erases and pushpulls
-			# geometry, which changes the selection while we loop over it.
-			faces = @sel.grep(Sketchup::Face)
-			return if faces.empty?
 
-			# Ask once, up front, instead of once per face mid-operation.
-			holed = faces.count { |f| f.loops.length > 1 }
-			if holed > 0
-				msg = (holed == 1 ? "1 face has holes" : "#{holed} faces have holes") +
-					" (inner loops), which will be ignored. Continue?"
-				return if UI.messagebox(msg, MB_OKCANCEL) == IDCANCEL
-			end
 
-			@model.start_operation("Windowizer4", true)
-			begin
-				faces.each do |face|
-					create_window(face) if face.valid?
-				end
-				@model.commit_operation
-			rescue Exception => e
-				@model.abort_operation
-				UI.messagebox("Windowizer4 could not create the window:\n#{e.message}")
-				raise
-			end
+	# values: Hash of dialog field id => string, sent by the dialog.
+	def apply(values, style_name = "")
+		bind_model
+		return unless load_values(values)
+		save_last_values(values)
+		@style_name = style_name.to_s
+		create_windows(@sel.grep(Sketchup::Face))
+	end
 
+
+
+	# Builds windows on the given faces with these values (paint tool and
+	# the Apply Windowizer Settings menu item).
+	def apply_to_faces(faces, values, style_name = "")
+		bind_model
+		return unless load_values(values)
+		@style_name = style_name.to_s
+		create_windows(faces)
+	end
+
+
+
+	def create_windows(faces)
+		faces = faces.select { |f| f.is_a?(Sketchup::Face) && f.valid? }
+		return if faces.empty?
+
+		# Ask once, up front, instead of once per face mid-operation.
+		holed = faces.count { |f| f.loops.length > 1 }
+		if holed > 0
+			msg = (holed == 1 ? "1 face has holes" : "#{holed} faces have holes") +
+				" (inner loops), which will be ignored. Continue?"
+			return if UI.messagebox(msg, MB_OKCANCEL) == IDCANCEL
 		end
 
+		@model.start_operation("Windowizer", true)
+		begin
+			# create_window erases and pushpulls geometry, so check each face
+			# is still there.
+			faces.each do |face|
+				create_window(face) if face.valid?
+			end
+			@model.commit_operation
+		rescue Exception => e
+			@model.abort_operation
+			UI.messagebox("Windowizer could not create the window:\n#{e.message}")
+			raise
+		end
 	end
 
 
@@ -272,6 +303,10 @@ class WindowMaker
 			ver3 = @verts[i].position
 			@points << ver2 unless (ver1-ver2).parallel?(ver2-ver3)
 		end
+
+		# Kept on the window group so Edit can rebuild it later.
+		outline = @points.map { |pt| Geom::Point3d.new(pt.x, pt.y, pt.z) }
+		normal = face.normal
 
 		# FIND THE OPPOSITE FACE OF THE WALL
 
@@ -317,14 +352,22 @@ class WindowMaker
 		bounded = true if bounding_faces.length >= 2
 			
 
+		# How the wall is opened, kept for restoring the face later (4.6):
+		#   through - pushed through the wall (depth = wall thickness)
+		#   open    - pushed in by depth, and the face found there erased
+		#   none    - the face was just erased (not inside a wall face)
+		cut = { "mode" => "none" }
+
 		if bounded
 			if @frontonly == "No"
 				if rpt && rv1
 					dist = vpt.distance(rpt)
 					if dist < @maxwallthickness
 						face.pushpull(-dist)
+						cut = { "mode" => "through", "depth" => dist.to_f }
 					else
 						face.pushpull(-(@framethickness+@frameinset))
+						cut = { "mode" => "open", "depth" => (@framethickness+@frameinset).to_f }
 						rpt,rv1 = raytest_local(vpt,v1)
 						if rpt && rv1
 							rv1.each do |rventity|
@@ -338,6 +381,7 @@ class WindowMaker
 				else
 #					puts "no intersected geometry\nrpt: #{rpt}\trv1: #{rv1}"
 					face.pushpull(-(@framethickness+@frameinset))
+					cut = { "mode" => "open", "depth" => (@framethickness+@frameinset).to_f }
 					rpt,rv1 = raytest_local(vpt,v1)
 					if rpt && rv1
 						rv1.each do |rventity|
@@ -351,6 +395,7 @@ class WindowMaker
 			else
 #				puts "===== FRONT ONLY ====="
 				face.pushpull(-@frameinset)
+				cut = { "mode" => "open", "depth" => @frameinset.to_f }
 				rpt,rv1 = raytest_local(vpt,v1)
 #				puts "rpt: #{rpt}\trv1: #{rv1}"
 				if rpt && rv1
@@ -374,6 +419,21 @@ class WindowMaker
 #		puts "active_model = #{Sketchup.active_model}"
 #		puts "active_entities = #{Sketchup.active_model.active_entities}"
 #		puts "stored variable @entities = #{@entities}"
+		data = {
+			id: WindowData.new_id, values: @values, style_name: @style_name,
+			outline: outline, normal: normal, center: vpt, bounded: bounded, cut: cut
+		}
+		build_window(v1, bounded, vpt, data)
+	end
+
+
+
+	# Builds the frame, mullions and glass in a new group (@frame), after the
+	# wall opening has been made. Uses @points (the opening outline, which
+	# this moves by the frame inset), @axes and @entities. v1 points into the
+	# wall; bounded is true when the face sat inside a wall face. data is
+	# stored on the window for Edit (see WindowData.store).
+	def build_window(v1, bounded, vpt, data)
 		@frame = @entities.add_group
 #		puts "@frame = #{@frame}"
 #		puts "TRYING TO TRAP ERROR:  @frame = #{@frame}"
@@ -554,7 +614,15 @@ class WindowMaker
 		@frame.material = ensure_material(@framematerial, :frame)
 		@panes.explode
 
-		@frame.explode if @makegroup=="No"
+		if @makegroup=="No"
+			# No group: the frame face keeps the data, and every face is tagged
+			# with the window's ID so Edit can find all the pieces.
+			@frame.entities.grep(Sketchup::Face).each { |f| WindowData.tag(f, data[:id]) }
+			WindowData.store(frameface, data, "frame")
+			@frame.explode
+		else
+			WindowData.store(@frame, data, "window")
+		end
 		
 	end
 
@@ -577,6 +645,49 @@ class WindowMaker
 				@igpoints << panepoints.collect{|pt| pt.transform(fromwcs)}
 				x += width + @mullwidth
 			end
+		end
+	end
+
+
+
+	# Rebuilds an existing window (WindowData::Window) with new dialog
+	# values, in place, as one undo step. The wall opening is kept as it is,
+	# so the cut-related values (frame inset, front side only) keep the
+	# window's own. Returns the rebuilt Window, or nil.
+	def rebuild_window(window, values, style_name = "")
+		bind_model
+		return nil unless window && window.valid? && window.editable?
+		old = window.values
+		values = values.merge(old.select { |k, _| WindowData::CUT_KEYS.include?(k) })
+		return nil unless load_values(values)
+		@style_name = style_name.to_s
+
+		geo = WindowData.geometry_for(window)
+		@model.start_operation("Edit Windowizer Window", true)
+		data = nil
+		begin
+			@entities = window.entities
+			data = {
+				id: window.id, values: @values, style_name: @style_name,
+				outline: geo[:outline], normal: geo[:normal], center: geo[:center],
+				bounded: geo[:bounded], cut: geo[:cut]
+			}
+			WindowData.remove(window)
+			@points = geo[:outline].map { |pt| Geom::Point3d.new(pt.x, pt.y, pt.z) }
+			@axes = geo[:normal].axes
+			build_window(geo[:normal].reverse, geo[:bounded], geo[:center], data)
+			@model.commit_operation
+		rescue Exception => e
+			@model.abort_operation
+			UI.messagebox("Windowizer could not rebuild the window:\n#{e.message}")
+			raise
+		end
+		if @makegroup == "Yes"
+			WindowData.find(@frame)
+		else
+			frame = @entities.grep(Sketchup::Face).find { |f|
+				f.get_attribute(WindowData::DICT, "role") == "frame" && f.get_attribute(WindowData::DICT, "id") == data[:id] }
+			frame ? WindowData.find(frame) : nil
 		end
 	end
 

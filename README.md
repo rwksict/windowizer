@@ -11,7 +11,14 @@ smustard_Windowizer.rb
 smustard_Windowizer/
 ```
 
-Then restart SketchUp. Windowizer appears under **Extensions** (or **Plugins**) and in the right-click menu when a face is selected, and can be turned on or off in **Extension Manager**.
+Then restart SketchUp. Windowizer appears under **Extensions > Windowizer**, on the **Windowizer** toolbar, and in the right-click menu, and can be turned on or off in **Extension Manager**.
+
+## Using it
+
+- **New windows:** select faces, open Windowizer, set the values and click Apply.
+- **Edit a window:** select one window and the dialog switches to the Edit tab with that window's settings. Apply rebuilds it. Frame inset and Front side only are locked there, because they set the wall opening. Select faces, or click New, to get your own values back. Windows made before 4.4 have no stored settings and can't be edited.
+- **Paint tool:** Alt-click (Command-click on Mac) a window to pick up its settings and style, then click faces to build windows or click windows to change them. The right-click menu has **Pick Up Windowizer Settings** and **Apply Windowizer Settings** for selections.
+- **Windowizer 3 windows:** right-click and choose **Convert Windowizer 3 Window**. Their flat panes are removed and the face is left selected, with the v3 settings in the dialog, ready to Apply.
 
 ### Upgrading from 4.1.x
 
