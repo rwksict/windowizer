@@ -230,7 +230,9 @@ module Windowizer
 			A pane field that can't be read turns red and says why.
 			Frame width: the frame's face width. Frame thickness: its depth.
 			Frame inset: how far the frame sits back from the wall face.
-			Mullion width / height: the bars between panes.
+			Mullion width / height: the bars between panes. A size of 0
+			draws no mullion there; the panes meet edge to edge (with Butt
+			glazed and Silicone joints, at a silicone joint).
 			Glass inset: how far the glass sits back from the frame face.
 			Butt glazed makes a structural silicone glazed window: the
 			glass sits at the front and the frame and mullions sit behind

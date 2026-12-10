@@ -618,6 +618,19 @@ class WindowMaker
 			
 		@subframe.explode
 
+		# Panes with a mullion of 0 between them (4.7) share an edge, which
+		# split their opening in the frame into faces that couldn't all be
+		# pushed through. Erase those edges: no mullion is drawn there, and
+		# the glass (worked out above) keeps its own panes.
+		plane = frameface.plane
+		shared_edges = @frame.entities.grep(Sketchup::Edge).select do |e|
+			e.faces.length == 2 && !e.faces.include?(frameface) &&
+				e.faces.all? { |f| f.normal.parallel?(frameface.normal) } &&
+				e.start.position.distance_to_plane(plane) < 1e-3 &&
+				e.end.position.distance_to_plane(plane) < 1e-3
+		end
+		@frame.entities.erase_entities(shared_edges) unless shared_edges.empty?
+
 		frameface.loops.each do |loop|
 			if loop == frameface.outer_loop
 				loop.edges.each do |edge|
