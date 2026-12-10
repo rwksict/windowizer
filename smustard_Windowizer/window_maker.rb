@@ -771,10 +771,6 @@ class WindowMaker
 		quads
 	end
 
-	# Least glass above the last level <max mullion; closer than this to
-	# the head, the mullion stops at the vertical mullion before.
-	SLIVER = 6.0
-
 	# Rows with =* or <max under a sloping head (4.5.5): =* mullions and
 	# <max mullions stay level (parallel to the sill), the rest follow the
 	# head as in sloped_panes. The rule is worked out for the opening's
@@ -792,7 +788,7 @@ class WindowMaker
 		quads = []
 		cols.each do |x0, x1|
 			at = [x0, x1].map { |x| [extent_at(inner, x), extent_at(outer, x)] }
-			k = at.map { |_i, o| PaneLayout.pitch_fits(terms, o[0], o[1], mull, SLIVER) }.min
+			k = at.map { |_i, o| PaneLayout.pitch_fits(terms, o[0], o[1], mull) }.min
 			r0, r1 = at.map { |i, o| PaneLayout.lines_spans(PaneLayout.plan_lines(terms, o[0], o[1], k), i[0], i[1], mull) }
 			return nil unless r0.length == r1.length
 			r0.zip(r1).each { |(a0, a1), (b0, b1)| quads << [[x0, a0], [x1, b0], [x1, b1], [x0, a1]] }

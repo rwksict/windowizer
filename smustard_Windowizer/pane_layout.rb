@@ -19,12 +19,27 @@
 #                then kept at that size, so under a sloping head its
 #                mullion stays level and * takes the extra height. It
 #                needs a * (or a <size) to take what's left.
+#   24",72",[36",72"],24"  (4.5.6) a [ ] pattern repeats between the
+#                sizes outside it, at its sizes, and ends where it ends:
+#                the last pane takes what's left (under 6" of glass, it
+#                joins the pane before). One [ ] per field.
+#   24",<72",[24",<72"],24"  a <size in the pattern: the fewest repeats
+#                that keep those panes under 72", all of them equal.
+#   [24",72"],*  with *, proportions or a <size outside: as many whole
+#                repeats as fit, leaving at least 6" of glass for the rest.
+#   24",3[*,24"]  a count before the brackets writes them out that many
+#                times first (24",*,24",*,24",*,24"), so anything goes
+#                inside, and there can be more than one.
 #
 # Under a sloping head (4.5.4), rows follow it: sizes below the * part
 # are measured up from the sill, sizes above it down from the head, and
 # * or proportions slope evenly between. <max rows don't slope (4.5.5):
 # level mullions, equally spaced where the opening is tallest, each
-# stopping at the vertical mullion where it would meet the head.
+# stopping at the vertical mullion where it would meet the head. A
+# pattern of sizes is level too (4.5.6), repeating up from the sill until
+# the head; with a <size it's worked out where the opening is tallest,
+# and with * its whole repeats are counted where it's shortest, so * is
+# the row that slopes.
 #
 # Counts, proportions and <max keep the panes equal (glass to glass), as
 # before. Rows go from the bottom up and columns from left to right.
@@ -43,19 +58,30 @@ module PaneLayout
 	# undoes the operation and shows the message.
 	class NoRoom < StandardError; end
 
+	# Least glass (center to edge, less a mullion) a pattern or a level
+	# <max line leaves before the head or the next size; less than this
+	# and the sliver joins the pane before it.
+	SLIVER = 6.0
+
+	BRACKETS = "use one [ ] group, around whole sizes, like 24\",[36\",72\"],24\" (or a count, like 3[*,24\"])"
+
 	# Parses a field. Returns [rule, nil], or [nil, "what's wrong"].
 	def self.parse(text)
 		text = text.to_s.strip
 		return [nil, "use a whole number of 1 or more, proportions like 1,2,1, or sizes like 24\",*"] if text.empty?
 
-		if text.start_with?("<") && !text.include?(",")
+		if text.start_with?("<") && !text.include?(",") && !text.include?("[") && !text.include?("]")
 			max = length(text[1..-1])
 			return [nil, "\"#{text}\": give a size after <, like <60\""] unless max && max > 0
 			return [Rule.new(:max, nil, nil, nil, max), nil]
 		end
 
-		parts = text.split(",").map(&:strip)
-		if parts.length == 1 && parts[0] !~ UNIT && parts[0] != "*" && parts[0] != "=*"
+		typed = text
+		text, problem = expand_counts(text)
+		return [nil, problem] if problem
+		parts, problem = split_parts(text)
+		return [nil, problem] if problem
+		if parts.length == 1 && parts[0] !~ UNIT && parts[0] != "*" && parts[0] != "=*" && !parts[0].start_with?("[")
 			n = Integer(parts[0], 10) rescue nil
 			return [nil, "use a whole number of 1 or more, proportions like 1,2,1, or sizes like 24\",*"] unless n && n >= 1
 			return [Rule.new(:count, n), nil]
@@ -63,40 +89,129 @@ module PaneLayout
 
 		terms = []
 		parts.each do |part|
-			if part.start_with?("<")
-				max = length(part[1..-1])
-				return [nil, "\"#{part}\": give a size after <, like <60\""] unless max && max > 0
-				terms << [:max, max]
-			elsif part == "*"
-				terms << [:share, 1.0]
-			elsif part == "=*"
-				terms << [:level, 1.0]
-			elsif part =~ UNIT
-				len = length(part)
-				return [nil, "\"#{part}\" is not a size"] unless len && len > 0
-				terms << [:size, len]
+			if part.start_with?("[")
+				inner = part[1..-2].split(",").map(&:strip)
+				return [nil, "put sizes inside [ ], like [36\",72\"]"] if inner.empty? || inner.any?(&:empty?)
+				cycle = []
+				inner.each do |item|
+					term, problem = term(item)
+					return [nil, problem] if problem
+					unless [:size, :max].include?(term[0])
+						return [nil, "inside [ ] use sizes or <sizes, like [36\",<72\"], not \"#{item}\""]
+					end
+					cycle << term
+				end
+				terms << [:pattern, cycle]
 			else
-				share = Float(part) rescue nil
-				return [nil, "\"#{part}\" is not a positive number"] unless share && share > 0
-				terms << [:share, share]
+				return [nil, "\"#{typed}\" has an empty place between commas"] if part.empty?
+				term, problem = term(part)
+				return [nil, problem] if problem
+				terms << term
 			end
 		end
-		if terms.any? { |kind, _| kind == :max }
-			return [nil, "use one <size in a list, like 24\",<60\",24\""] if terms.count { |kind, _| kind == :max } > 1
-			return [nil, "a <size takes what's left, so it can't share it with * or proportions"] if terms.any? { |kind, _| kind == :share }
-		end
-		if terms.any? { |kind, _| kind == :level }
-			flex = terms.each_index.select { |i| [:share, :max].include?(terms[i][0]) }
-			return [nil, "=* needs a * (or a <size) to take what's left, like 24\",=*,*,24\""] if flex.empty?
-			if terms.each_index.any? { |i| terms[i][0] == :level && i > flex.min && i < flex.max }
-				return [nil, "put =* before or after the * part, not inside it"]
-			end
-		end
+		problem = check(terms)
+		return [nil, problem] if problem
 		if terms.all? { |kind, _| kind == :share } && !parts.include?("*")
 			Rule.new(:shares, nil, terms.map(&:last))
 		else
 			Rule.new(:mixed, nil, nil, terms)
 		end.then { |rule| [rule, nil] }
+	end
+
+	# Counted brackets (4.5.6): 3[*,24"] is written out 3 times before
+	# anything is sized, so 24",3[*,24"] reads as 24",*,24",*,24",*,24"
+	# and any rule works inside. Returns [text, nil] or [nil, "what's wrong"].
+	def self.expand_counts(text)
+		bare = text.split(",").map(&:strip).find { |p| p =~ /\A\d+\s*=?\*\z/ }
+		if bare
+			n = bare[/\d+/]
+			return [nil, "\"#{bare}\": to repeat, use brackets, like #{n}[*]"]
+		end
+		problem = nil
+		out = text.gsub(/(\A|,|\[)\s*(\d+)\s*\[([^\[\]]*)\]/) do
+			lead, n, inner = $1, $2.to_i, $3.strip
+			if n < 1
+				problem ||= "\"#{$2}[ ]\": repeat 1 or more times"
+			elsif inner.empty? || inner.split(",", -1).any? { |i| i.strip.empty? }
+				problem ||= "put something inside #{n}[ ], like #{n}[*,24\"]"
+			end
+			lead + ([inner] * [n, 1].max).join(",")
+		end
+		problem ? [nil, problem] : [out, nil]
+	end
+
+	# Splits a field at the commas outside [ ]. Returns [parts, nil] or
+	# [nil, "what's wrong"].
+	def self.split_parts(text)
+		parts = [+""]
+		depth = 0
+		groups = 0
+		text.each_char do |c|
+			case c
+			when "["
+				return [nil, "[ ] can't go inside [ ]; #{BRACKETS}"] if depth > 0
+				depth += 1
+				groups += 1
+				return [nil, "only one [ ] without a count per field; #{BRACKETS}"] if groups > 1
+			when "]"
+				return [nil, "a ] has no [ before it; #{BRACKETS}"] if depth == 0
+				depth -= 1
+			when ","
+				if depth == 0
+					parts << +""
+					next
+				end
+			end
+			parts.last << c
+		end
+		return [nil, "a [ isn't closed with ]; #{BRACKETS}"] if depth > 0
+		parts.map!(&:strip)
+		bad = parts.find { |p| (p.include?("[") || p.include?("]")) && !(p.start_with?("[") && p.end_with?("]")) }
+		return [nil, "\"#{bad}\": #{BRACKETS}"] if bad
+		[parts, nil]
+	end
+
+	# One item of a list: [term, nil] or [nil, "what's wrong"].
+	def self.term(part)
+		if part.start_with?("<")
+			max = length(part[1..-1])
+			return [nil, "\"#{part}\": give a size after <, like <60\""] unless max && max > 0
+			[[:max, max], nil]
+		elsif part == "*"
+			[[:share, 1.0], nil]
+		elsif part == "=*"
+			[[:level, 1.0], nil]
+		elsif part =~ UNIT
+			len = length(part)
+			return [nil, "\"#{part}\" is not a size"] unless len && len > 0
+			[[:size, len], nil]
+		else
+			share = Float(part) rescue nil
+			return [nil, "\"#{part}\" is not a positive number"] unless share && share > 0
+			[[:share, share], nil]
+		end
+	end
+
+	# What a parsed list can't combine. Returns a message or nil.
+	def self.check(terms)
+		pattern = terms.find { |k, _| k == :pattern }
+		cycle = pattern ? pattern[1] : []
+		outside_max = terms.count { |k, _| k == :max }
+		any_max = outside_max > 0 || cycle.any? { |k, _| k == :max }
+		shares = terms.any? { |k, _| k == :share }
+		if any_max && shares
+			return pattern && cycle.any? { |k, _| k == :max } ?
+				"a <size in [ ] works out how many times the pattern repeats, so it can't share what's left with * or proportions" :
+				"a <size takes what's left, so it can't share it with * or proportions"
+		end
+		if terms.any? { |kind, _| kind == :level }
+			flex = terms.each_index.select { |i| [:share, :max].include?(terms[i][0]) || (terms[i][0] == :pattern && any_max) }
+			return "=* needs a * (or a <size) to take what's left, like 24\",=*,*,24\"" if flex.empty?
+			if terms.each_index.any? { |i| terms[i][0] == :level && i > flex.min && i < flex.max }
+				return "put =* before or after the * part, not inside it"
+			end
+		end
+		nil
 	end
 
 	# The glass spans [[lo, hi], ...] along one direction. inner_lo/hi is
@@ -113,7 +228,7 @@ module PaneLayout
 		when :shares
 			shared(rule.shares, inner_lo, inner, mull)
 		else
-			centerlines(expand_max(rule.terms, outer_hi - outer_lo, mull), inner_lo, inner_hi, outer_lo, outer_hi, mull)
+			centerlines(flat(rule.terms, outer_hi - outer_lo, mull), inner_lo, inner_hi, outer_lo, outer_hi, mull)
 		end
 	end
 
@@ -126,11 +241,83 @@ module PaneLayout
 		when :max
 			Rule.new(:count, [((longest_inner + mull) / (rule.max + mull)).ceil, 1].max)
 		when :mixed
-			return rule unless rule.terms.any? { |k, _| k == :max }
-			Rule.new(:mixed, nil, nil, expand_max(rule.terms, longest_outer, mull))
+			return rule unless rule.terms.any? { |k, _| k == :max || k == :pattern }
+			Rule.new(:mixed, nil, nil, flat(rule.terms, longest_outer, mull))
 		else
 			rule
 		end
+	end
+
+	# Terms with the [ ] pattern repeated and <max split into equal
+	# shares, for one length (4.5.6). Fixed sizes outside the brackets
+	# come off first; then:
+	#   sizes only, nothing else to take what's left: the pattern repeats
+	#     at its sizes and ends where it ends, the last pane taking
+	#     what's left (a sliver under SLIVER joins the pane before);
+	#   a <size in the brackets: the fewest whole repeats that keep every
+	#     <size pane under its size, all <size panes (and =*) equal;
+	#   *, proportions, =* or a <size outside: as many whole repeats as
+	#     fit, leaving at least SLIVER of glass for each of those.
+	def self.flat(terms, outer, mull)
+		at = terms.index { |k, _| k == :pattern }
+		return expand_max(terms, outer, mull) unless at
+		cycle = terms[at][1]
+		rest = terms[0...at] + terms[(at + 1)..-1]
+		region = outer - rest.select { |k, _| k == :size }.sum { |_, v| v }
+		csize = cycle.select { |k, _| k == :size }.sum { |_, v| v }
+		cmax = cycle.count { |k, _| k == :max }
+		omax = rest.count { |k, _| k == :max }
+		levels = rest.count { |k, _| k == :level }
+		shares = rest.select { |k, _| k == :share || k == :level }.map(&:last)
+		swap = lambda { |n, tail| terms[0...at] + cycle * n + tail + terms[(at + 1)..-1] }
+
+		if cmax > 0
+			max = (cycle + rest).select { |k, _| k == :max }.map(&:last).min
+			n = omax > 0 ? 0 : 1
+			loop do
+				left = region - n * csize
+				raise NoRoom, "The [ ] pattern doesn't fit in #{outer.to_f.to_l}. Use smaller sizes in it." if left <= mull
+				break if left / (omax + levels + n * cmax) <= max + mull
+				n += 1
+			end
+			swap.call(n, []).map { |k, v| k == :max ? [:share, 1.0] : [k, v] }
+		elsif omax > 0 || !shares.empty?
+			n = csize > 0 ? (region / csize).floor : 0
+			n -= 1 while n > 0 && !leaves_room?(region - n * csize, shares, omax, mull)
+			expand_max(swap.call(n, []), outer, mull)
+		else
+			steps = cycle.map(&:last)
+			k = steps_fit(steps, region, mull)
+			swap.call(0, repeat(steps, k).map { |v| [:size, v] } + [[:share, 1.0]])
+		end
+	end
+
+	# True when left (center to center) gives each share, or a <max
+	# pane, at least SLIVER of glass.
+	def self.leaves_room?(left, shares, maxes, mull)
+		parts = shares.sum + maxes
+		smallest = maxes > 0 ? left / parts : left * shares.min / parts
+		smallest - mull >= SLIVER
+	end
+
+	# The first k steps of a cycle repeated.
+	def self.repeat(steps, k)
+		(0...k).map { |i| steps[i % steps.length] }
+	end
+
+	# How many steps of a repeating cycle fit in room (measured from the
+	# last line before them to the next one, or the outer edge), each
+	# leaving at least SLIVER of glass after it.
+	def self.steps_fit(steps, room, mull)
+		return 0 if steps.empty? || steps.sum <= 0
+		k = 0
+		y = 0.0
+		loop do
+			y += steps[k % steps.length]
+			break if y > room - mull - SLIVER + 1e-6
+			k += 1
+		end
+		k
 	end
 
 	# A <max term among sizes: what the sizes leave becomes as few equal
@@ -140,11 +327,17 @@ module PaneLayout
 		return terms unless terms.any? { |k, _| k == :max }
 		left = outer - terms.select { |k, _| k == :size }.sum { |_, v| v }
 		levels = terms.count { |k, _| k == :level }
+		maxes = terms.select { |k, _| k == :max }.map(&:last)
+		# =* rows are panes like the rest here (a level opening). Several
+		# <sizes (from a count like 2[<60",12"]) share the panes, all
+		# equal and none over the smallest size, the first ones taking
+		# any extra.
+		n = [(left / (maxes.min + mull)).ceil, levels + maxes.length].max - levels
+		i = -1
 		terms.flat_map do |k, v|
 			next [[k, v]] unless k == :max
-			# =* rows are panes like the rest here (a level opening).
-			n = [(left / (v + mull)).ceil, levels + 1].max - levels
-			[[:share, 1.0]] * n
+			i += 1
+			[[:share, 1.0]] * (n / maxes.length + (i < n % maxes.length ? 1 : 0))
 		end
 	end
 
@@ -198,56 +391,69 @@ module PaneLayout
 
 	# True when the rule has rows that stay level under a sloping head.
 	def self.leveled?(rule)
-		!!rule && (rule.kind == :max || (rule.kind == :mixed && rule.terms.any? { |k, _| k == :max || k == :level }))
+		!!rule && (rule.kind == :max || (rule.kind == :mixed && rule.terms.any? { |k, _| k == :max || k == :level || k == :pattern }))
 	end
 
 	# Works a leveled rule out for an opening (or run) whose outer height
-	# goes from short to tall: =* becomes the size it gets at the short
-	# end (sharing evenly with * there, or with the <max panes), and <max
-	# becomes [:pitch, p], level lines p apart, as few as fit the tall end
-	# with no glass over max. Returns terms for plan_lines.
+	# goes from short to tall. =* becomes the size it gets at the short
+	# end (sharing evenly with * there, or with the <max panes). Then:
+	#   <max (in or out of a pattern): the part between the sizes is
+	#     worked out where the opening is tallest and becomes [:steps, s],
+	#     level lines at those spacings, as many as fit at each place;
+	#   a pattern of sizes alone: [:steps, cycle], repeating from the
+	#     sizes below it up to the head, ending where it ends;
+	#   a pattern with * or proportions: as many whole repeats as fit at
+	#     the short end, kept as sizes, with * sloping above them.
+	# Returns terms for plan_lines.
 	def self.plan(rule, short, tall, mull)
 		terms = rule.kind == :max ? [[:max, rule.max]] : rule.terms
-		sizes = terms.select { |k, _| k == :size }.sum { |_, v| v }
-		levels = terms.count { |k, _| k == :level }
-		maxt = terms.find { |k, _| k == :max }
-		left = short - sizes
-		s = if maxt
-			left / [(left / (maxt[1] + mull)).ceil, levels + 1].max
+		if terms.any? { |k, _| k == :level }
+			at_short = flat(terms, short, mull)
+			left = short - at_short.select { |k, _| k == :size }.sum { |_, v| v }
+			s = [left / at_short.select { |k, _| k == :share || k == :level }.sum { |_, v| v }, 0.0].max
+			terms = terms.map { |k, v| k == :level ? [:size, s] : [k, v] }
+		end
+		pattern = terms.find { |k, _| k == :pattern }
+		any_max = terms.any? { |k, _| k == :max } || (pattern && pattern[1].any? { |k, _| k == :max })
+		shares = terms.any? { |k, _| k == :share }
+		return flat(terms, short, mull) if pattern && !any_max && shares
+		return terms unless any_max || pattern
+
+		first = terms.index { |k, _| k != :size }
+		last = terms.rindex { |k, _| k != :size }
+		before = terms[0...first]
+		after = terms[(last + 1)..-1]
+		steps = if any_max
+			worked = flat(terms, tall, mull)
+			left = tall - worked.select { |k, _| k == :size }.sum { |_, v| v }
+			total = worked.select { |k, _| k == :share }.sum { |_, v| v }
+			sizes = worked.map { |k, v| k == :size ? v : left * v / total }
+			sizes[before.length...(sizes.length - after.length)]
 		else
-			left / (levels + terms.select { |k, _| k == :share }.sum { |_, v| v })
+			pattern[1].map(&:last)
 		end
-		s = [s, 0.0].max
-		terms = terms.map { |k, v| k == :level ? [:size, s] : [k, v] }
-		if maxt
-			region = tall - sizes - levels * s
-			n = [(region / (maxt[1] + mull)).ceil, 1].max
-			terms = terms.map { |k, v| k == :max ? [:pitch, region / n] : [k, v] }
-		end
-		terms
+		before + [[:steps, steps]] + after
 	end
 
 	# The bottom and top of the part between the sizes, at one place.
 	def self.flex_bounds(terms, outer_lo, outer_hi)
-		first = terms.index { |k, _| k == :share || k == :pitch }
-		last = terms.rindex { |k, _| k == :share || k == :pitch }
+		first = terms.index { |k, _| k == :share || k == :steps }
+		last = terms.rindex { |k, _| k == :share || k == :steps }
 		lo = outer_lo + terms[0...first].sum { |_, v| v }
 		hi = outer_hi - terms[(last + 1)..-1].sum { |_, v| v }
 		[lo, hi, first, last]
 	end
 
-	# How many level pitch lines fit at one place, leaving at least
-	# sliver of glass above the last one.
-	def self.pitch_fits(terms, outer_lo, outer_hi, mull, sliver)
-		pitch = terms.find { |k, _| k == :pitch }
-		return 0 unless pitch
+	# How many level lines fit at one place, leaving at least SLIVER of
+	# glass above the last one.
+	def self.pitch_fits(terms, outer_lo, outer_hi, mull)
+		steps = terms.find { |k, _| k == :steps }
+		return 0 unless steps
 		lo, hi, = flex_bounds(terms, outer_lo, outer_hi)
-		k = 0
-		k += 1 while lo + (k + 1) * pitch[1] <= hi - mull - sliver
-		k
+		steps_fit(steps[1], hi - lo, mull)
 	end
 
-	# Mullion centerlines at one place for planned terms, with k pitch
+	# Mullion centerlines at one place for planned terms, with k level
 	# lines (from pitch_fits).
 	def self.plan_lines(terms, outer_lo, outer_hi, k)
 		lo, hi, first, last = flex_bounds(terms, outer_lo, outer_hi)
@@ -255,8 +461,9 @@ module PaneLayout
 		y = outer_lo
 		terms[0...first].each { |_, v| y += v; lines << y }
 		mid = terms[first..last]
-		if mid[0][0] == :pitch
-			k.times { |i| lines << lo + (i + 1) * mid[0][1] }
+		if mid[0][0] == :steps
+			y = lo
+			repeat(mid[0][1], k).each { |v| y += v; lines << y }
 		else
 			total = mid.sum { |_, v| v }
 			acc = 0.0

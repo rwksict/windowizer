@@ -203,6 +203,14 @@ module Windowizer
 			             equal panes as possible, none over 60"
 			  24",=*,*,24"  =* is a * sized where the opening is
 			             shortest, then kept at that size; * takes the rest
+			  24",72",[36",72"],24"  [ ] repeats a pattern between the
+			             sizes, ending where it ends (a last pane under
+			             6" joins the one before); one [ ] per field
+			  24",<72",[24",<72"],24"  <72" in [ ]: the fewest repeats
+			             that keep those panes under 72", all equal
+			  [24",72"],*  as many whole repeats as fit; * takes the rest
+			  24",3[*,24"]  a count writes the brackets out that many
+			             times (24",*,24",*,24",*,24"); anything goes inside
 			On a curved wall, Horizontal panes divides the whole run along
 			its profile into new flat segments, one column of panes each
 			(8 makes 8 segments). Flat faces and corners are worked out
@@ -212,7 +220,9 @@ module Windowizer
 			head parallel to the head, and * or proportions slope evenly
 			between. =* and <60" rows stay level instead: <60" mullions are
 			spaced equally where the opening is tallest, and one that would
-			come within 6" of the head stops at the vertical mullion. Across
+			come within 6" of the head stops at the vertical mullion. A [ ]
+			pattern stays level too, repeating up to the head; with a *, its
+			whole repeats are counted where the opening is shortest. Across
 			a curved run the rows line up at every seam.
 			A pane field that can't be read turns red and says why.
 			Frame width: the frame's face width. Frame thickness: its depth.
