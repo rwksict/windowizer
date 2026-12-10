@@ -37,6 +37,92 @@ class WindowMaker
 
 
 
+	# Edit tab Apply (4.6): one or several windows. changed lists the
+	# fields edited on the page; only those change, so windows with
+	# different values keep the rest. scope says where a styled window's
+	# change goes: "style" changes the style and every window that follows
+	# it; "selected" gives the selected windows of a style their own copy
+	# (Basic#01), unless every window of that style is selected anyway, so
+	# tuning a copy just updates it. style_id, when it names a style the
+	# windows don't follow, puts them all on that style. One undo step.
+	# Returns the rebuilt selected windows, or nil.
+	class EditFailed < StandardError; end
+
+	def edit_windows(windows, values, style_id, changed, scope)
+		bind_model
+		windows = windows.select { |w| w.valid? && w.editable? }
+		return nil if windows.empty?
+		edits = values.select { |k, _| changed.include?(k) && !WindowData::CUT_KEYS.include?(k) }
+		restyle = !style_id.to_s.empty? && windows.any? { |w| w.style(@model)&.id != style_id }
+		@model.start_operation(windows.length == 1 ? "Edit Windowizer Window" : "Edit Windowizer Windows", true)
+		selected = []
+		begin
+			if restyle
+				windows.each { |w| selected << rebuild_or_fail(w, values, style_id) }
+			else
+				windows.group_by { |w| w.style(@model)&.id }.each do |sid, list|
+					style = sid && StyleStore.find(sid, @model)
+					unless style
+						list.each { |w| selected << rebuild_or_fail(w, w.values.merge(edits), "") }
+						next
+					end
+					if edits.empty?
+						list.each { |w| selected << rebuild_or_fail(w, w.values, style.id) }
+						next
+					end
+					new_values = style.values.merge(edits)
+					all = WindowData.windows_with_style(style, @model)
+					holders = list.map(&:holder)
+					if scope == "style" || all.all? { |w| holders.include?(w.holder) }
+						StyleStore.save(@model, new_values, id: style.id)
+						all.each do |w|
+							r = rebuild_or_fail(w, new_values, style.id)
+							selected << r if holders.include?(w.holder)
+						end
+					else
+						copy = StyleStore.save(@model, new_values, name: StyleStore.unique_name(@model, style.name))
+						list.each { |w| selected << rebuild_or_fail(w, new_values, copy.id) }
+					end
+				end
+			end
+			@model.commit_operation
+		rescue EditFailed
+			@model.abort_operation
+			return nil
+		rescue PaneLayout::NoRoom => e
+			@model.abort_operation
+			UI.messagebox(e.message)
+			return nil
+		rescue Exception => e
+			@model.abort_operation
+			UI.messagebox("Windowizer could not rebuild the windows:\n#{e.message}")
+			raise
+		end
+		selected.compact
+	end
+
+	def rebuild_or_fail(window, values, style_id)
+		rebuilt = rebuild_in_place(window, values, style_id)
+		raise EditFailed unless rebuilt
+		rebuilt
+	end
+
+	# Where an Edit change can go, for the scope switch: the styles of the
+	# selected windows, and whether any of them has windows that aren't
+	# selected (otherwise there's nothing to choose).
+	def edit_scope(windows)
+		holders = windows.map(&:holder)
+		styles = windows.map { |w| w.style(@model) }.compact.uniq(&:id)
+		info = styles.map do |s|
+			all = WindowData.windows_with_style(s, @model)
+			{ id: s.id, name: s.name, total: all.length, selected: all.count { |w| holders.include?(w.holder) } }
+		end
+		{ styles: info, outside: info.any? { |i| i[:total] > i[:selected] },
+		  total: info.sum { |i| i[:total] } + windows.count { |w| w.style(@model).nil? } }
+	end
+
+
+
 	# Saves values as a new style. Returns it, or nil when the values aren't
 	# valid.
 	def new_style(name, values)

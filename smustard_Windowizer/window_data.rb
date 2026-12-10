@@ -188,6 +188,12 @@ module WindowData
 		else
 			holder.delete_attribute(DICT, "facets")
 		end
+		# Keep the window's record up to date for Find Missing Windows (4.6).
+		begin
+			Registry.record(find(holder)) if defined?(Registry)
+		rescue StandardError
+			nil
+		end
 	end
 
 	# Points a window at a style (StyleStore::Style, or nil for none)
@@ -195,6 +201,15 @@ module WindowData
 	def self.set_style(window, style)
 		window.holder.set_attribute(DICT, "style_id", style ? style.id : "")
 		window.holder.set_attribute(DICT, "style_name", style ? style.name : "")
+	end
+
+	# Gives a window a new ID (a pasted copy shares its original's).
+	def self.set_id(window, id)
+		old = window.id
+		if window.kind == :ungrouped
+			window.entities.grep(Sketchup::Face).each { |f| f.set_attribute(DICT, "window_id", id) if f.get_attribute(DICT, "window_id") == old }
+		end
+		window.holder.set_attribute(DICT, "id", id)
 	end
 
 	# Tags a face as a piece of an ungrouped window.

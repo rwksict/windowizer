@@ -13,6 +13,7 @@ Sketchup.require File.join(__dir__, 'pane_layout')
 Sketchup.require File.join(__dir__, 'window_maker')
 Sketchup.require File.join(__dir__, 'facet_window')
 Sketchup.require File.join(__dir__, 'style_manager')
+Sketchup.require File.join(__dir__, 'restore')
 Sketchup.require File.join(__dir__, 'dialog')
 Sketchup.require File.join(__dir__, 'paint_tool')
 
@@ -87,6 +88,8 @@ module Windowizer
 		menu = UI.menu('Plugins').add_submenu('Windowizer')
 		menu.add_item(open_cmd)
 		menu.add_item(paint_cmd)
+		menu.add_separator
+		menu.add_item('Find Missing Windows') { WindowMaker.find_missing }
 
 		toolbar = UI::Toolbar.new('Windowizer')
 		toolbar.add_item(open_cmd)
@@ -112,6 +115,15 @@ module Windowizer
 				if window.editable? && window.style
 					sub.add_item('Select Same Style') { WindowMaker.new_for_tool.select_same_style(window) }
 				end
+			end
+			editable = windows.select(&:editable?)
+			unless editable.empty?
+				sub.add_item(editable.length == 1 ? 'Delete Window (Restore Face)' : 'Delete Windows (Restore Faces)') {
+					WindowMaker.new_for_tool.delete_windows(editable) }
+			end
+			loose = editable.select { |w| w.kind == :ungrouped }
+			unless loose.empty?
+				sub.add_item('Group Window Parts') { WindowMaker.new_for_tool.group_window_parts(loose) }
 			end
 			styled = windows.select { |w| w.editable? && w.style }
 			unless styled.empty?

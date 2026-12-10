@@ -171,7 +171,6 @@ module Windowizer
 			"New", "Edit",
 			"Select a window to edit it.",
 			"Editing one window. Apply rebuilds it.",
-			"Editing several windows at once is coming in Windowizer 5. Select one window.",
 			"Windowizer 3 window. Right-click it and choose Convert Windowizer 3 Window to rebuild it.",
 			"Frame inset, Front side only and Join corners can't change while editing; they set the wall opening.",
 			"Style:",
@@ -185,7 +184,7 @@ module Windowizer
 			"Library folder", "Change...", "Use default", "Open folder", "(default)",
 			"Same name in model and library", "Show both", "Show the model's", "Show the library's",
 			"Import and export", "Export model styles...", "Import into library...",
-			"Editing a library style.", "Saving changes your library file, which every model can use. Models that already use this style keep their own copy.", "It came from your library. Saving changes this model only; Update library shares the change.", "Update library", "Save to library", "%{count} styles in the library.",
+			"Editing a library style.", "Changes go to", "Run lines to the head", "Spandrel material", "Missing windows", "Restore", "Forget", "Restore all", "Forget all", "These windows were erased by hand. Restore puts their faces back.", "%{count} faces", "Window", "in %{name}", "Settings from the window that was here.", "Selected windows only", "Style %{name} (%{count} windows)", "Their styles (%{count} windows)", "mixed", "(mixed)", "Editing %{count} windows. Apply changes only the fields you change; fields marked mixed stay as they are.", "%{count} Windowizer 3 windows are left out.", "Saving changes your library file, which every model can use. Models that already use this style keep their own copy.", "It came from your library. Saving changes this model only; Update library shares the change.", "Update library", "Save to library", "%{count} styles in the library.",
 			"No library file yet. It's made when you add a style."
 		]
 
@@ -224,6 +223,10 @@ module Windowizer
 			pattern stays level too, repeating up to the head; with a *, its
 			whole repeats are counted where the opening is shortest. Across
 			a curved run the rows line up at every seam.
+			Run lines to the head (a style setting, off by default): level
+			mullions run on into a sloping head instead of stopping at the
+			vertical mullion, and the slivers they cut off get the Spandrel
+			material instead of glass.
 			A pane field that can't be read turns red and says why.
 			Frame width: the frame's face width. Frame thickness: its depth.
 			Frame inset: how far the frame sits back from the wall face.
@@ -240,19 +243,23 @@ module Windowizer
 			Styles are saved in the model.
 
 			Edit tab: select a window (made with Windowizer 4.4 or later) and
-			the dialog shows its settings; Apply rebuilds it. Frame inset,
+			the dialog shows its settings; Apply rebuilds it. Select several
+			windows to edit them together: fields that differ say mixed, and
+			Apply changes only the fields you change. Frame inset,
 			Front side only and Join corners are locked there, because they
 			set the wall opening. Select faces (or switch to New) to get your own values
-			back.
+			back. After Apply on the New tab, the new windows are selected
+			and the dialog switches to Edit, so you can adjust them.
 
 			Styles: a style is a named set of values kept in the model. Pick
 			one in the Style list to fill in its values; windows built with
 			it follow it. Changing a value switches the list back to
-			[custom], and picking [custom] brings back your own values. Change a styled window and
-			Apply asks whether to change the style for all its windows, or
-			just this one (it gets its own copy of the style, like
-			"Storefront A#01"). If no other window uses the style, Apply
-			just updates it. With no window selected, pick a style on the
+			[custom], and picking [custom] brings back your own values. When
+			you edit styled windows, "Changes go to" picks where Apply's
+			changes go: the selected windows only (they get their own copy
+			of the style, like "Storefront A#01"), or the style, which
+			rebuilds all its windows. If the selection is every window of
+			the style, Apply just updates it. With no window selected, pick a style on the
 			Edit tab to change it: Save and Apply rebuilds its windows, and
 			Save as... makes a new style. Right-click a window for Make
 			Unique and Select Same Style.
@@ -270,14 +277,23 @@ module Windowizer
 
 			Paint tool: Alt-click (Command on Mac) a window to pick up its
 			settings, then click faces or windows to apply them.
+
+			Right-click windows for Delete Window (Restore Face), which puts
+			the wall face back, and Group Window Parts, which gathers an
+			ungrouped window into a group. A window erased by hand can come
+			back: Find Missing Windows (Extensions > Windowizer) lists
+			them, and the dialog shows the list too. Restore puts the face
+			back and selects it, with the window's settings ready on the
+			New tab; Forget drops it from the list.
 		TEXT
 
 		@@dialog = nil
 		@@watcher = nil
-		@@edit_window = nil   # WindowData::Window shown in the Edit tab
+		@@edit_window = nil   # WindowData::Window shown in the Edit tab (one)
+		@@edit_windows = []   # every window being edited (4.6)
 
 		# What the selection means for the dialog: edit one window, several
-		# windows (not yet), or new windows on faces.
+		# windows, or new windows on faces.
 		def selection_context
 			model = Sketchup.active_model
 			sel = model.selection
@@ -285,18 +301,44 @@ module Windowizer
 			first = @@watcher ? @@watcher.first_kind : nil
 			first ||= windows.empty? ? :face : :window
 			@@edit_window = nil
+			@@edit_windows = []
 			if first == :window && windows.length == 1
 				w = windows.first
 				@@edit_window = w
+				@@edit_windows = [w]
 				style = w.style(model)
 				match = style ? nil : matching_style(w)
 				{ tab: "edit", kind: w.kind.to_s, values: last_values.merge(w.values),
-				  style: style && style_info(style), match: match && style_info(match) }
+				  style: style && style_info(style), match: match && style_info(match),
+				  scope: w.editable? ? edit_scope([w]) : nil }
 			elsif first == :window && windows.length > 1
-				{ tab: "edit", kind: "several", count: windows.length }
+				editable = windows.select(&:editable?)
+				return { tab: "edit", kind: "v3", count: windows.length } if editable.empty?
+				@@edit_windows = editable
+				all = editable.map { |w| last_values.merge(w.values) }
+				keys = all.map(&:keys).flatten.uniq
+				mixed = keys.reject { |k| all.map { |v| v[k].to_s }.uniq.length == 1 }
+				merged = Hash[keys.map { |k| [k, mixed.include?(k) ? "" : all[0][k]] }]
+				styles = editable.map { |w| w.style(model) }
+				style = styles.all? && styles.map(&:id).uniq.length == 1 ? styles[0] : nil
+				{ tab: "edit", kind: "multi", count: editable.length, skipped: windows.length - editable.length,
+				  values: merged, mixed: mixed, style: style && style_info(style), scope: edit_scope(editable) }
 			else
-				{ tab: "new", faces: face_sizes(sel.grep(Sketchup::Face).reject { |f| WindowData.find(f) }) }
+				faces = sel.grep(Sketchup::Face).reject { |f| WindowData.find(f) }
+				{ tab: "new", faces: face_sizes(faces), restored: restored_info(faces) }
 			end
+		end
+
+		# Faces put back by Delete Window carry the window's settings; when
+		# every selected face carries the same, the New tab offers them.
+		def restored_info(faces)
+			return nil if faces.empty?
+			found = faces.map { |f| [f.get_attribute(WindowData::DICT, "restored"), f.get_attribute(WindowData::DICT, "restored_style").to_s] }
+			return nil if found.any? { |json, _| json.nil? } || found.uniq.length != 1
+			settings = JSON.parse(found[0][0]) rescue nil
+			return nil unless settings
+			style = StyleStore.find(found[0][1], @model)
+			{ values: last_values.merge(WindowData.values_from_settings(settings)), style: style && style_info(style) }
 		end
 
 		# Sizes of the selected faces, to help pick pane sizes: the run
@@ -369,27 +411,35 @@ module Windowizer
 				dialog.execute_script("Windowizer.init(#{dialog_state.to_json})")
 			end
 
-			dialog.add_action_callback("apply") do |_ctx, values, tab, style_id|
+			dialog.add_action_callback("apply") do |_ctx, values, tab, style_id, extra|
 				bind_model
 				style_id = style_id.to_s
+				extra ||= {}
 				if tab == "edit"
-					if @@edit_window && @@edit_window.valid? && @@edit_window.editable?
-						rebuilt = edit_window_apply(@@edit_window, values, style_id)
-						if rebuilt
-							@@edit_window = rebuilt
-							# Keep the rebuilt window selected, so the tab stays on Edit.
-							@model.selection.clear
-							@model.selection.add(window_pieces(rebuilt))
-							refresh_styles(dialog)
-							dialog.execute_script("Windowizer.setContext(#{selection_context.to_json})")
-						end
-					else
+					windows = @@edit_windows.select { |w| w.valid? && w.editable? }
+					if windows.empty?
 						UI.messagebox(Strings["Select a window to edit it."])
+						next
+					end
+					changed = extra["changed"] || values.keys
+					rebuilt = edit_windows(windows, values, style_id, changed, extra["scope"].to_s)
+					if rebuilt
+						# Keep the rebuilt windows selected, so the tab stays on Edit.
+						@model.selection.clear
+						rebuilt.each { |w| @model.selection.add(window_pieces(w)) }
+						refresh_styles(dialog)
+						dialog.execute_script("Windowizer.setContext(#{selection_context.to_json})")
 					end
 				elsif Sketchup.active_model.selection.grep(Sketchup::Face).empty?
 					UI.messagebox(Strings["Select one or more faces first."])
 				else
-					apply(values, style_id)
+					made = apply(values, style_id)
+					# Select what was built, so the dialog goes to Edit and the
+					# next Apply tunes it (4.6).
+					if made && !made.empty?
+						@model.selection.clear
+						made.each { |w| @model.selection.add(window_pieces(w)) }
+					end
 				end
 			end
 
@@ -568,6 +618,25 @@ module Windowizer
 				dialog.execute_script("Windowizer.setSettings(#{settings_state.to_json})")
 			end
 
+			# Find Missing Windows (4.6).
+			dialog.add_action_callback("restoreMissing") do |_ctx, ids|
+				bind_model
+				records = Registry.all(@model).select { |r| ids.include?(r["id"]) }
+				_faces, skipped = restore_missing(records)
+				unless skipped.empty?
+					UI.messagebox(format(Strings["%{count} windows weren't restored because their wall is gone. They stay on the list until you Forget them."], count: skipped.length))
+				end
+				dialog.execute_script("Windowizer.setMissing(#{missing_list.to_json})")
+			end
+
+			dialog.add_action_callback("forgetMissing") do |_ctx, ids|
+				bind_model
+				@model.start_operation("Forget Windowizer Windows", true)
+				ids.each { |id| Registry.forget(id, @model) }
+				@model.commit_operation
+				dialog.execute_script("Windowizer.setMissing(#{missing_list.to_json})")
+			end
+
 			# Checks a pane field as it's typed (4.5.5).
 			dialog.add_action_callback("checkPanes") do |_ctx, id, text|
 				_rule, problem = PaneLayout.parse(text)
@@ -593,6 +662,31 @@ module Windowizer
 			maker = new_for_tool
 			maker.refresh_styles(dialog)
 			dialog.execute_script("Windowizer.setContext(#{maker.selection_context.to_json})")
+			dialog.execute_script("Windowizer.setMissing(#{maker.missing_list.to_json})")
+		end
+
+		# Windows erased by hand (Find Missing Windows), for the page.
+		def missing_list
+			Registry.check(@model).map { |r| missing_info(r) }
+		rescue StandardError
+			[]
+		end
+
+		def missing_info(rec)
+			size = begin
+				pts = rec["outline"].map { |a| Geom::Point3d.new(*a) }
+				axes = Geom::Vector3d.new(*rec["normal"]).axes
+				flat = pts.map { |p| [Geom::Vector3d.new(p.x, p.y, p.z).dot(axes[0]), Geom::Vector3d.new(p.x, p.y, p.z).dot(axes[1])] }
+				w = flat.map(&:first).minmax.reverse.inject(:-)
+				h = flat.map(&:last).minmax.reverse.inject(:-)
+				"#{w.to_l} x #{h.to_l}"
+			rescue StandardError
+				""
+			end
+			place = rec["place"] == "model" ? nil : @model.definitions.find { |d| d.persistent_id.to_s == rec["place"].to_s }
+			name = rec["style_name"].to_s.empty? ? Strings["Window"] : rec["style_name"]
+			size = format(Strings["%{count} faces"], count: rec["facets"].length) if rec["facets"]
+			{ id: rec["id"], name: name, size: size, place: place ? place.name : "" }
 		end
 
 
@@ -607,37 +701,9 @@ module Windowizer
 				values:    values,
 				styles:    style_list,
 				settings:  settings_state,
-				context:   selection_context
+				context:   selection_context,
+				missing:   missing_list
 			}
-		end
-
-
-
-		# Edit tab, Apply on one window. A window that follows a style (used
-		# by other windows too) and now has different values asks whether to change the style for all
-		# its windows or make this one unique. style_id is the style the page
-		# says the values still match ("" when they were changed).
-		def edit_window_apply(window, values, style_id)
-			style = window.style(@model)
-			return rebuild_window(window, values, style_id) unless style && style_id.empty?
-
-			count = WindowData.windows_with_style(style, @model).length
-			# Only this window uses the style (a fresh Basic#01, say): no
-			# other window changes, so just update it. Saves a question on
-			# every Apply while tuning.
-			if count <= 1
-				return nil unless update_style(style, values)
-				return WindowData.find_all([window.holder]).first || WindowData.all_windows(@model).find { |w| w.id == window.id }
-			end
-			question = format(Strings["Change the style %{name}?\n\nYes: change the style and rebuild all %{count} windows that use it.\nNo: change just this window. It gets its own copy of the style, %{copy}."],
-				name: style.name, count: count, copy: StyleStore.unique_name(@model, style.name))
-			case UI.messagebox(question, MB_YESNOCANCEL)
-			when IDYES
-				return nil unless update_style(style, values)
-				WindowData.find_all([window.holder]).first || WindowData.all_windows(@model).find { |w| w.id == window.id }
-			when IDNO
-				rebuild_as_unique(window, values)
-			end
 		end
 
 
@@ -730,7 +796,8 @@ module Windowizer
 		def default_values
 			values_hash([@@vpanes, @@hpanes, @@framewidth, @@framethickness, @@frameinset,
 				@@framematerial, @@mullwidth, @@mullheight, @@glassinset, @@glassthickness,
-				@@glassmaterial, @@maxwallthickness, @@makegroup, @@frontonly, @@joincorners])
+				@@glassmaterial, @@maxwallthickness, @@makegroup, @@frontonly, @@joincorners]).merge(
+				"tohead" => "No", "spandrelmaterial" => "")
 		end
 
 

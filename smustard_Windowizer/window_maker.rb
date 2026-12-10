@@ -220,6 +220,10 @@ class WindowMaker
 		@makegroup = "Yes" unless @makegroup=="No"
 		@frontonly = "No" unless @frontonly=="Yes"
 		@joincorners = (@values["joincorners"] == "No") ? "No" : "Yes"
+		# Run lines to the head (4.6): patterns and level lines go all the
+		# way up, and panes under SLIVER of glass become spandrel panels.
+		@tohead = @values["tohead"] == "Yes"
+		@spandrelmaterial = @values["spandrelmaterial"]
 
 		true
 	end
@@ -232,8 +236,14 @@ class WindowMaker
 		return unless load_values(values)
 		save_last_values(values)
 		use_style(style_id)
+		@made = []
 		create_windows(@sel.grep(Sketchup::Face))
+		@made
 	end
+
+	# The windows create_windows made (4.6), found by comparing what's in
+	# the active entities before and after.
+	attr_reader :made
 
 
 
@@ -260,6 +270,8 @@ class WindowMaker
 			return if UI.messagebox(msg, MB_OKCANCEL) == IDCANCEL
 		end
 
+		before = made_windows_scan&.map(&:holder)
+		@made = []
 		@model.start_operation("Windowizer", true)
 		begin
 			adopt_library_style
@@ -273,6 +285,7 @@ class WindowMaker
 				cluster.length == 1 ? create_window(cluster[0]) : create_facet_window(cluster)
 			end
 			@model.commit_operation
+			@made = before ? (made_windows_scan || []).reject { |w| before.include?(w.holder) } : []
 		rescue PaneLayout::NoRoom => e
 			@model.abort_operation
 			UI.messagebox(e.message)
@@ -285,6 +298,14 @@ class WindowMaker
 	end
 
 
+
+	# The windows in the active entities, to find what create_windows made.
+	# Only a convenience: nil if it can't be worked out.
+	def made_windows_scan
+		WindowData.find_all(@model.active_entities.to_a).map { |w| w }
+	rescue StandardError
+		nil
+	end
 
 	def facemanager
 		# GET OPTIONS
@@ -526,18 +547,24 @@ class WindowMaker
 		# Where the glass goes (pane_layout.rb). Sizes in the pane fields are
 		# measured from the opening's outer edge, the frame face outline.
 		outer = @points.map { |p| p.transform(towcs) }
-		cols = PaneLayout.spans(@hrule, minx, maxx, outer.map(&:x).min, outer.map(&:x).max, @mullwidth.to_f)
-		outer_h = outer.map(&:y).max - outer.map(&:y).min
-		vrule = @row_rule || PaneLayout.fixed(@vrule, outer_h, maxy - miny, @mullheight.to_f)
-		quads = sloped_panes(cols, vrule, flatpts, outer, minx, maxx)
-		quads ||= leveled_panes(cols, flatpts, outer, minx, maxx) if PaneLayout.leveled?(@vrule)
-		unless quads
-			rows = PaneLayout.spans(vrule, miny, maxy, outer.map(&:y).min, outer.map(&:y).max, @mullheight.to_f)
-			quads = []
-			rows.each do |y0, y1|
-				cols.each { |x0, x1| quads << [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }
+		quads = nil
+		PaneLayout.with_sliver(@tohead ? TOHEAD_SLIVER : nil) do
+			cols = PaneLayout.spans(@hrule, minx, maxx, outer.map(&:x).min, outer.map(&:x).max, @mullwidth.to_f)
+			outer_h = outer.map(&:y).max - outer.map(&:y).min
+			vrule = @row_rule || PaneLayout.fixed(@vrule, outer_h, maxy - miny, @mullheight.to_f)
+			quads = sloped_panes(cols, vrule, flatpts, outer, minx, maxx)
+			quads ||= leveled_panes(cols, flatpts, outer, minx, maxx) if PaneLayout.leveled?(@vrule)
+			unless quads
+				rows = PaneLayout.spans(vrule, miny, maxy, outer.map(&:y).min, outer.map(&:y).max, @mullheight.to_f)
+				quads = []
+				rows.each do |y0, y1|
+					cols.each { |x0, x1| quads << [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }
+				end
 			end
 		end
+		quads = quads.map { |q| q.each_with_object([]) { |pt, out| out << pt unless out.any? { |o| (o[0] - pt[0]).abs < 1e-4 && (o[1] - pt[1]).abs < 1e-4 } } }.select { |q| q.length >= 3 }
+		# Slivers become spandrel panels (Run lines to the head).
+		@spandrels = @tohead ? quads.select { |q| sliver_pane?(q) } : []
 		@igpoints = quads.map { |pane| pane.map { |px, py| Geom::Point3d.new(px, py, 0).transform(fromwcs) } }
 
 		# Pane outlines flattened to the face plane, computed once (check_edge
@@ -594,9 +621,24 @@ class WindowMaker
 		@panes = @frame.entities.add_group
 		v1.length = @glassthickness if @glassthickness != 0
 
+		spandrel = @spandrels.empty? ? nil : ensure_material(@spandrelmaterial, :spandrel)
 		@newpanes.each do |pane|
-			face = @panes.entities.add_face(pane)
-			(face = @panes.entities.add_face(pane.collect{|p| p.transform(v1)})).reverse! unless (@glassthickness == 0 || @frontonly == "Yes")
+			front = @panes.entities.add_face(pane)
+			back = nil
+			(back = @panes.entities.add_face(pane.collect{|p| p.transform(v1)})).reverse! unless (@glassthickness == 0 || @frontonly == "Yes")
+			next unless spandrel && front
+			# A pane inside a spandrel quad (Run lines to the head) is a panel.
+			flat = pane.map { |p| p.transform(towcs) }
+			cx = flat.sum(&:x) / flat.length
+			cy = flat.sum(&:y) / flat.length
+			if @spandrels.any? { |q| inside_quad?(q, cx, cy) }
+				front.material = spandrel
+				front.back_material = spandrel
+				if back
+					back.material = spandrel
+					back.back_material = spandrel
+				end
+			end
 		end
 
 		@panes.material = ensure_material(@glassmaterial, :glass)
@@ -697,7 +739,8 @@ class WindowMaker
 
 	DEFAULT_MATERIALS = {
 		:frame => { :name => "FrameColor", :color => [90, 90, 90], :alpha => 1.0 },
-		:glass => { :name => "GlassColor", :color => [150, 195, 215], :alpha => 0.35 }
+		:glass => { :name => "GlassColor", :color => [150, 195, 215], :alpha => 0.35 },
+		:spandrel => { :name => "SpandrelColor", :color => [70, 72, 78], :alpha => 1.0 }
 	}
 
 	# Returns the named material, creating it if the model doesn't have it.
@@ -788,12 +831,57 @@ class WindowMaker
 		quads = []
 		cols.each do |x0, x1|
 			at = [x0, x1].map { |x| [extent_at(inner, x), extent_at(outer, x)] }
-			k = at.map { |_i, o| PaneLayout.pitch_fits(terms, o[0], o[1], mull) }.min
+			ks = at.map { |_i, o| PaneLayout.pitch_fits(terms, o[0], o[1], mull) }
+			if @tohead
+				# Lines run on until they meet the head, inside the column too.
+				k = ks.max
+				e0, e1 = at.map { |i, o| clamped_edges(PaneLayout.plan_lines(terms, o[0], o[1], k), i[0], i[1], mull) }
+				e0.zip(e1).each_slice(2) do |(a0, b0), (a1, b1)|
+					next if a1 - a0 < 1e-4 && b1 - b0 < 1e-4
+					quads << [[x0, a0], [x1, b0], [x1, b1], [x0, a1]]
+				end
+				next
+			end
+			k = ks.min
 			r0, r1 = at.map { |i, o| PaneLayout.lines_spans(PaneLayout.plan_lines(terms, o[0], o[1], k), i[0], i[1], mull) }
 			return nil unless r0.length == r1.length
 			r0.zip(r1).each { |(a0, a1), (b0, b1)| quads << [[x0, a0], [x1, b0], [x1, b1], [x0, a1]] }
 		end
 		quads
+	end
+
+	# Least glass kept with Run lines to the head on: lines go right up,
+	# short of making a pane too thin to draw.
+	TOHEAD_SLIVER = 0.25
+
+	# Glass edges [bottom, top, bottom, top, ...] between centerlines, each
+	# held inside the opening, so lines past the head make empty panes
+	# (dropped) rather than a different count at each column edge.
+	def clamped_edges(lines, inner_lo, inner_hi, mull)
+		edges = [inner_lo] + lines.flat_map { |l| [l - mull / 2.0, l + mull / 2.0] } + [inner_hi]
+		edges.map { |e| [[e, inner_lo].max, inner_hi].min }
+	end
+
+	def inside_quad?(quad, x, y)
+		inside = false
+		quad.each_with_index do |(x1, y1), i|
+			x2, y2 = quad[(i + 1) % quad.length]
+			if (y1 > y) != (y2 > y) && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1
+				inside = !inside
+			end
+		end
+		inside
+	end
+
+	# A pane with less than SLIVER of glass across some of its width.
+	def sliver_pane?(quad)
+		xs = quad.map(&:first).minmax
+		return false if xs[1] - xs[0] < 1e-6
+		[0.02, 0.5, 0.98].any? do |t|
+			x = xs[0] + (xs[1] - xs[0]) * t
+			e = extent_at(quad.map { |px, py| Geom::Point3d.new(px, py, 0) }, x)
+			e && e[1] - e[0] < PaneLayout::SLIVER
+		end
 	end
 
 	# [bottom, top] of a flat polygon along the vertical line at x.
