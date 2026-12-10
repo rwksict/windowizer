@@ -530,6 +530,7 @@ class WindowMaker
 		outer_h = outer.map(&:y).max - outer.map(&:y).min
 		vrule = @row_rule || PaneLayout.fixed(@vrule, outer_h, maxy - miny, @mullheight.to_f)
 		quads = sloped_panes(cols, vrule, flatpts, outer, minx, maxx)
+		quads ||= leveled_panes(cols, flatpts, outer, minx, maxx) if PaneLayout.leveled?(@vrule)
 		unless quads
 			rows = PaneLayout.spans(vrule, miny, maxy, outer.map(&:y).min, outer.map(&:y).max, @mullheight.to_f)
 			quads = []
@@ -748,6 +749,7 @@ class WindowMaker
 	# quads in face coordinates, or nil for level rows (a level head, an
 	# arch or gable, or a rule that gives different rows at each edge).
 	def sloped_panes(cols, rule, inner, outer, minx, maxx)
+		return nil if PaneLayout.leveled?(@vrule)
 		return nil unless straight_top_bottom?(inner, minx, maxx) && straight_top_bottom?(outer, minx, maxx)
 		a = extent_at(inner, minx)
 		b = extent_at(inner, maxx)
@@ -763,6 +765,35 @@ class WindowMaker
 		cols.each do |x0, x1|
 			r0 = rows_at.call(x0)
 			r1 = rows_at.call(x1)
+			return nil unless r0.length == r1.length
+			r0.zip(r1).each { |(a0, a1), (b0, b1)| quads << [[x0, a0], [x1, b0], [x1, b1], [x0, a1]] }
+		end
+		quads
+	end
+
+	# Least glass above the last level <max mullion; closer than this to
+	# the head, the mullion stops at the vertical mullion before.
+	SLIVER = 6.0
+
+	# Rows with =* or <max under a sloping head (4.5.5): =* mullions and
+	# <max mullions stay level (parallel to the sill), the rest follow the
+	# head as in sloped_panes. The rule is worked out for the opening's
+	# short and tall ends (the whole run's, for a curved run: @row_heights)
+	# so it's the same on every facet. Returns quads, or nil for the level
+	# rows of a rectangle (spans gives the same thing).
+	def leveled_panes(cols, inner, outer, minx, maxx)
+		return nil unless straight_top_bottom?(inner, minx, maxx) && straight_top_bottom?(outer, minx, maxx)
+		ox = outer.map(&:x).minmax
+		heights = ox.map { |x| e = extent_at(outer, x); e[1] - e[0] }
+		return nil if @row_heights.nil? && (heights[0] - heights[1]).abs < 1e-3
+		short, tall = @row_heights || heights.minmax
+		mull = @mullheight.to_f
+		terms = PaneLayout.plan(@vrule, short, tall, mull)
+		quads = []
+		cols.each do |x0, x1|
+			at = [x0, x1].map { |x| [extent_at(inner, x), extent_at(outer, x)] }
+			k = at.map { |_i, o| PaneLayout.pitch_fits(terms, o[0], o[1], mull, SLIVER) }.min
+			r0, r1 = at.map { |i, o| PaneLayout.lines_spans(PaneLayout.plan_lines(terms, o[0], o[1], k), i[0], i[1], mull) }
 			return nil unless r0.length == r1.length
 			r0.zip(r1).each { |(a0, a1), (b0, b1)| quads << [[x0, a0], [x1, b0], [x1, b1], [x0, a1]] }
 		end

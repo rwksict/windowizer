@@ -201,6 +201,8 @@ module Windowizer
 			             * takes what's left (24",1,2 splits it 1:2)
 			  24",<60",24"  sizes, with what's left split into as few
 			             equal panes as possible, none over 60"
+			  24",=*,*,24"  =* is a * sized where the opening is
+			             shortest, then kept at that size; * takes the rest
 			On a curved wall, Horizontal panes divides the whole run along
 			its profile into new flat segments, one column of panes each
 			(8 makes 8 segments). Flat faces and corners are worked out
@@ -208,7 +210,11 @@ module Windowizer
 			Under a sloping head (or over a sloping sill), rows follow it:
 			sizes from the sill run parallel to the sill, sizes from the
 			head parallel to the head, and * or proportions slope evenly
-			between. Across a curved run the rows line up at every seam.
+			between. =* and <60" rows stay level instead: <60" mullions are
+			spaced equally where the opening is tallest, and one that would
+			come within 6" of the head stops at the vertical mullion. Across
+			a curved run the rows line up at every seam.
+			A pane field that can't be read turns red and says why.
 			Frame width: the frame's face width. Frame thickness: its depth.
 			Frame inset: how far the frame sits back from the wall face.
 			Mullion width / height: the bars between panes.
@@ -550,6 +556,12 @@ module Windowizer
 				UI.messagebox(format(Strings["Added %{added} styles to your library and updated %{replaced}."], added: result[0], replaced: result[1]))
 				refresh_styles(dialog)
 				dialog.execute_script("Windowizer.setSettings(#{settings_state.to_json})")
+			end
+
+			# Checks a pane field as it's typed (4.5.5).
+			dialog.add_action_callback("checkPanes") do |_ctx, id, text|
+				_rule, problem = PaneLayout.parse(text)
+				dialog.execute_script("Windowizer.paneChecked(#{id.to_s.to_json}, #{text.to_s.to_json}, #{problem.to_s.to_json})")
 			end
 
 			dialog.add_action_callback("help") do |_ctx|

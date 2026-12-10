@@ -15,6 +15,16 @@
 #   24",<60",24" (4.5.3) sizes, with what's left split into as few equal
 #                panes as possible, none wider than 60" (one <max per
 #                field, and not with * or shares)
+#   24",=*,*,24" (4.5.5) =* is a * sized where the opening is shortest,
+#                then kept at that size, so under a sloping head its
+#                mullion stays level and * takes the extra height. It
+#                needs a * (or a <size) to take what's left.
+#
+# Under a sloping head (4.5.4), rows follow it: sizes below the * part
+# are measured up from the sill, sizes above it down from the head, and
+# * or proportions slope evenly between. <max rows don't slope (4.5.5):
+# level mullions, equally spaced where the opening is tallest, each
+# stopping at the vertical mullion where it would meet the head.
 #
 # Counts, proportions and <max keep the panes equal (glass to glass), as
 # before. Rows go from the bottom up and columns from left to right.
@@ -45,7 +55,7 @@ module PaneLayout
 		end
 
 		parts = text.split(",").map(&:strip)
-		if parts.length == 1 && parts[0] !~ UNIT && parts[0] != "*"
+		if parts.length == 1 && parts[0] !~ UNIT && parts[0] != "*" && parts[0] != "=*"
 			n = Integer(parts[0], 10) rescue nil
 			return [nil, "use a whole number of 1 or more, proportions like 1,2,1, or sizes like 24\",*"] unless n && n >= 1
 			return [Rule.new(:count, n), nil]
@@ -59,6 +69,8 @@ module PaneLayout
 				terms << [:max, max]
 			elsif part == "*"
 				terms << [:share, 1.0]
+			elsif part == "=*"
+				terms << [:level, 1.0]
 			elsif part =~ UNIT
 				len = length(part)
 				return [nil, "\"#{part}\" is not a size"] unless len && len > 0
@@ -72,6 +84,13 @@ module PaneLayout
 		if terms.any? { |kind, _| kind == :max }
 			return [nil, "use one <size in a list, like 24\",<60\",24\""] if terms.count { |kind, _| kind == :max } > 1
 			return [nil, "a <size takes what's left, so it can't share it with * or proportions"] if terms.any? { |kind, _| kind == :share }
+		end
+		if terms.any? { |kind, _| kind == :level }
+			flex = terms.each_index.select { |i| [:share, :max].include?(terms[i][0]) }
+			return [nil, "=* needs a * (or a <size) to take what's left, like 24\",=*,*,24\""] if flex.empty?
+			if terms.each_index.any? { |i| terms[i][0] == :level && i > flex.min && i < flex.max }
+				return [nil, "put =* before or after the * part, not inside it"]
+			end
 		end
 		if terms.all? { |kind, _| kind == :share } && !parts.include?("*")
 			Rule.new(:shares, nil, terms.map(&:last))
@@ -120,9 +139,11 @@ module PaneLayout
 	def self.expand_max(terms, outer, mull)
 		return terms unless terms.any? { |k, _| k == :max }
 		left = outer - terms.select { |k, _| k == :size }.sum { |_, v| v }
+		levels = terms.count { |k, _| k == :level }
 		terms.flat_map do |k, v|
 			next [[k, v]] unless k == :max
-			n = [(left / (v + mull)).ceil, 1].max
+			# =* rows are panes like the rest here (a level opening).
+			n = [(left / (v + mull)).ceil, levels + 1].max - levels
 			[[:share, 1.0]] * n
 		end
 	end
@@ -153,7 +174,7 @@ module PaneLayout
 	def self.centerlines(terms, inner_lo, inner_hi, outer_lo, outer_hi, mull)
 		outer = outer_hi - outer_lo
 		fixed = terms.select { |k, _| k == :size }.sum { |_, v| v }
-		shares = terms.select { |k, _| k == :share }.sum { |_, v| v }
+		shares = terms.select { |k, _| k == :share || k == :level }.sum { |_, v| v }
 		left = outer - fixed
 		if shares == 0 && left > mull
 			terms += [[:share, 1.0]]
@@ -171,6 +192,86 @@ module PaneLayout
 			spans << [lo, [hi, inner_hi].min] if hi > lo && lo < inner_hi
 		end
 		spans
+	end
+
+	# ---- sloping heads (4.5.5) ----------------------------------------
+
+	# True when the rule has rows that stay level under a sloping head.
+	def self.leveled?(rule)
+		!!rule && (rule.kind == :max || (rule.kind == :mixed && rule.terms.any? { |k, _| k == :max || k == :level }))
+	end
+
+	# Works a leveled rule out for an opening (or run) whose outer height
+	# goes from short to tall: =* becomes the size it gets at the short
+	# end (sharing evenly with * there, or with the <max panes), and <max
+	# becomes [:pitch, p], level lines p apart, as few as fit the tall end
+	# with no glass over max. Returns terms for plan_lines.
+	def self.plan(rule, short, tall, mull)
+		terms = rule.kind == :max ? [[:max, rule.max]] : rule.terms
+		sizes = terms.select { |k, _| k == :size }.sum { |_, v| v }
+		levels = terms.count { |k, _| k == :level }
+		maxt = terms.find { |k, _| k == :max }
+		left = short - sizes
+		s = if maxt
+			left / [(left / (maxt[1] + mull)).ceil, levels + 1].max
+		else
+			left / (levels + terms.select { |k, _| k == :share }.sum { |_, v| v })
+		end
+		s = [s, 0.0].max
+		terms = terms.map { |k, v| k == :level ? [:size, s] : [k, v] }
+		if maxt
+			region = tall - sizes - levels * s
+			n = [(region / (maxt[1] + mull)).ceil, 1].max
+			terms = terms.map { |k, v| k == :max ? [:pitch, region / n] : [k, v] }
+		end
+		terms
+	end
+
+	# The bottom and top of the part between the sizes, at one place.
+	def self.flex_bounds(terms, outer_lo, outer_hi)
+		first = terms.index { |k, _| k == :share || k == :pitch }
+		last = terms.rindex { |k, _| k == :share || k == :pitch }
+		lo = outer_lo + terms[0...first].sum { |_, v| v }
+		hi = outer_hi - terms[(last + 1)..-1].sum { |_, v| v }
+		[lo, hi, first, last]
+	end
+
+	# How many level pitch lines fit at one place, leaving at least
+	# sliver of glass above the last one.
+	def self.pitch_fits(terms, outer_lo, outer_hi, mull, sliver)
+		pitch = terms.find { |k, _| k == :pitch }
+		return 0 unless pitch
+		lo, hi, = flex_bounds(terms, outer_lo, outer_hi)
+		k = 0
+		k += 1 while lo + (k + 1) * pitch[1] <= hi - mull - sliver
+		k
+	end
+
+	# Mullion centerlines at one place for planned terms, with k pitch
+	# lines (from pitch_fits).
+	def self.plan_lines(terms, outer_lo, outer_hi, k)
+		lo, hi, first, last = flex_bounds(terms, outer_lo, outer_hi)
+		lines = []
+		y = outer_lo
+		terms[0...first].each { |_, v| y += v; lines << y }
+		mid = terms[first..last]
+		if mid[0][0] == :pitch
+			k.times { |i| lines << lo + (i + 1) * mid[0][1] }
+		else
+			total = mid.sum { |_, v| v }
+			acc = 0.0
+			mid[0..-2].each { |_, v| acc += v; lines << lo + (hi - lo) * acc / total }
+		end
+		lines << hi if last < terms.length - 1
+		y = hi
+		terms[(last + 1)..-1][0..-2].each { |_, v| y += v; lines << y }
+		lines
+	end
+
+	# Glass spans between centerlines.
+	def self.lines_spans(lines, inner_lo, inner_hi, mull)
+		edges = [inner_lo] + lines.flat_map { |l| [l - mull / 2.0, l + mull / 2.0] } + [inner_hi]
+		edges.each_slice(2).map { |a, b| [a, b] }.select { |a, b| b > a }
 	end
 
 	def self.length(text)
