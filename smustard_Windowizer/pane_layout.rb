@@ -27,6 +27,9 @@
 #                that keep those panes under 72", all of them equal.
 #   [24",72"],*  with *, proportions or a <size outside: as many whole
 #                repeats as fit, leaving at least 6" of glass for the rest.
+#   24",3[*,24"]  a count before the brackets writes them out that many
+#                times first (24",*,24",*,24",*,24"), so anything goes
+#                inside, and there can be more than one.
 #
 # Under a sloping head (4.5.4), rows follow it: sizes below the * part
 # are measured up from the sill, sizes above it down from the head, and
@@ -60,7 +63,7 @@ module PaneLayout
 	# and the sliver joins the pane before it.
 	SLIVER = 6.0
 
-	BRACKETS = "use one [ ] group, around whole sizes, like 24\",[36\",72\"],24\""
+	BRACKETS = "use one [ ] group, around whole sizes, like 24\",[36\",72\"],24\" (or a count, like 3[*,24\"])"
 
 	# Parses a field. Returns [rule, nil], or [nil, "what's wrong"].
 	def self.parse(text)
@@ -73,6 +76,9 @@ module PaneLayout
 			return [Rule.new(:max, nil, nil, nil, max), nil]
 		end
 
+		typed = text
+		text, problem = expand_counts(text)
+		return [nil, problem] if problem
 		parts, problem = split_parts(text)
 		return [nil, problem] if problem
 		if parts.length == 1 && parts[0] !~ UNIT && parts[0] != "*" && parts[0] != "=*" && !parts[0].start_with?("[")
@@ -97,7 +103,7 @@ module PaneLayout
 				end
 				terms << [:pattern, cycle]
 			else
-				return [nil, "\"#{text}\" has an empty place between commas"] if part.empty?
+				return [nil, "\"#{typed}\" has an empty place between commas"] if part.empty?
 				term, problem = term(part)
 				return [nil, problem] if problem
 				terms << term
@@ -112,6 +118,28 @@ module PaneLayout
 		end.then { |rule| [rule, nil] }
 	end
 
+	# Counted brackets (4.5.6): 3[*,24"] is written out 3 times before
+	# anything is sized, so 24",3[*,24"] reads as 24",*,24",*,24",*,24"
+	# and any rule works inside. Returns [text, nil] or [nil, "what's wrong"].
+	def self.expand_counts(text)
+		bare = text.split(",").map(&:strip).find { |p| p =~ /\A\d+\s*=?\*\z/ }
+		if bare
+			n = bare[/\d+/]
+			return [nil, "\"#{bare}\": to repeat, use brackets, like #{n}[*]"]
+		end
+		problem = nil
+		out = text.gsub(/(\A|,|\[)\s*(\d+)\s*\[([^\[\]]*)\]/) do
+			lead, n, inner = $1, $2.to_i, $3.strip
+			if n < 1
+				problem ||= "\"#{$2}[ ]\": repeat 1 or more times"
+			elsif inner.empty? || inner.split(",", -1).any? { |i| i.strip.empty? }
+				problem ||= "put something inside #{n}[ ], like #{n}[*,24\"]"
+			end
+			lead + ([inner] * [n, 1].max).join(",")
+		end
+		problem ? [nil, problem] : [out, nil]
+	end
+
 	# Splits a field at the commas outside [ ]. Returns [parts, nil] or
 	# [nil, "what's wrong"].
 	def self.split_parts(text)
@@ -124,7 +152,7 @@ module PaneLayout
 				return [nil, "[ ] can't go inside [ ]; #{BRACKETS}"] if depth > 0
 				depth += 1
 				groups += 1
-				return [nil, "only one [ ] group per field; #{BRACKETS}"] if groups > 1
+				return [nil, "only one [ ] without a count per field; #{BRACKETS}"] if groups > 1
 			when "]"
 				return [nil, "a ] has no [ before it; #{BRACKETS}"] if depth == 0
 				depth -= 1
@@ -171,9 +199,6 @@ module PaneLayout
 		outside_max = terms.count { |k, _| k == :max }
 		any_max = outside_max > 0 || cycle.any? { |k, _| k == :max }
 		shares = terms.any? { |k, _| k == :share }
-		if outside_max > 1
-			return "use one <size in a list, like 24\",<60\",24\""
-		end
 		if any_max && shares
 			return pattern && cycle.any? { |k, _| k == :max } ?
 				"a <size in [ ] works out how many times the pattern repeats, so it can't share what's left with * or proportions" :
@@ -302,11 +327,17 @@ module PaneLayout
 		return terms unless terms.any? { |k, _| k == :max }
 		left = outer - terms.select { |k, _| k == :size }.sum { |_, v| v }
 		levels = terms.count { |k, _| k == :level }
+		maxes = terms.select { |k, _| k == :max }.map(&:last)
+		# =* rows are panes like the rest here (a level opening). Several
+		# <sizes (from a count like 2[<60",12"]) share the panes, all
+		# equal and none over the smallest size, the first ones taking
+		# any extra.
+		n = [(left / (maxes.min + mull)).ceil, levels + maxes.length].max - levels
+		i = -1
 		terms.flat_map do |k, v|
 			next [[k, v]] unless k == :max
-			# =* rows are panes like the rest here (a level opening).
-			n = [(left / (v + mull)).ceil, levels + 1].max - levels
-			[[:share, 1.0]] * n
+			i += 1
+			[[:share, 1.0]] * (n / maxes.length + (i < n % maxes.length ? 1 : 0))
 		end
 	end
 

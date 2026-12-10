@@ -209,6 +209,8 @@ module Windowizer
 			  24",<72",[24",<72"],24"  <72" in [ ]: the fewest repeats
 			             that keep those panes under 72", all equal
 			  [24",72"],*  as many whole repeats as fit; * takes the rest
+			  24",3[*,24"]  a count writes the brackets out that many
+			             times (24",*,24",*,24",*,24"); anything goes inside
 			On a curved wall, Horizontal panes divides the whole run along
 			its profile into new flat segments, one column of panes each
 			(8 makes 8 segments). Flat faces and corners are worked out

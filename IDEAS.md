@@ -20,3 +20,16 @@ Related to multi-edit and the New/Edit scope switch.
   ask about changing the style (ties in with the style lock idea).
 - With several faces windowized at once, this needs multi-edit (Edit is
   disabled for several windows today), so it may wait for that work.
+
+### Run level and pattern horizontals all the way to the head (for discussion)
+
+- **Today (4.5.5–4.5.6):** under a sloping head, a level `<max` or `[ ]`
+  pattern line that would leave under 6" of glass below the head stops at
+  the vertical mullion, so no sliver is made.
+- **Idea (Dec 10, Rick):** an option to keep those lines running to the
+  top frame and keep the pattern unbroken, even where that leaves slivers.
+  Some designers would fill the slivers with metal spandrel panels.
+- To discuss: a per-window setting or a style setting, whether the sliver
+  panes get their own material (spandrel) instead of glass, and whether the
+  same option applies to the last pane of a plain `[ ]` pattern on a level
+  head (which merges a sliver into the pane before today).
