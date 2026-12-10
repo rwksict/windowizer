@@ -103,7 +103,7 @@ module StyleStore
 	end
 
 	# Settings added after a window or style was saved read as these.
-	LATER_DEFAULTS = { "tohead" => "No", "spandrelmaterial" => "" }
+	LATER_DEFAULTS = { "tohead" => "No", "spandrelmaterial" => "", "siliconejoints" => "Yes" }
 
 	def self.same_settings?(a, b)
 		a = LATER_DEFAULTS.merge(a)

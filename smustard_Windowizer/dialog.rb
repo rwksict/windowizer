@@ -184,7 +184,7 @@ module Windowizer
 			"Library folder", "Change...", "Use default", "Open folder", "(default)",
 			"Same name in model and library", "Show both", "Show the model's", "Show the library's",
 			"Import and export", "Export model styles...", "Import into library...",
-			"Editing a library style.", "Changes go to", "Run lines to the head", "Spandrel material", "Missing windows", "Restore", "Forget", "Restore all", "Forget all", "These windows were erased by hand. Restore puts their faces back.", "%{count} faces", "Window", "in %{name}", "Settings from the window that was here.", "Selected windows only", "Style %{name} (%{count} windows)", "Their styles (%{count} windows)", "mixed", "(mixed)", "Editing %{count} windows. Apply changes only the fields you change; fields marked mixed stay as they are.", "%{count} Windowizer 3 windows are left out.", "Saving changes your library file, which every model can use. Models that already use this style keep their own copy.", "It came from your library. Saving changes this model only; Update library shares the change.", "Update library", "Save to library", "%{count} styles in the library.",
+			"Editing a library style.", "Changes go to", "Run lines to the head", "Spandrel material", "Silicone joints", "Missing windows", "Restore", "Forget", "Restore all", "Forget all", "These windows were erased by hand. Restore puts their faces back.", "%{count} faces", "Window", "in %{name}", "Settings from the window that was here.", "Selected windows only", "Style %{name} (%{count} windows)", "Their styles (%{count} windows)", "mixed", "(mixed)", "Editing %{count} windows. Apply changes only the fields you change; fields marked mixed stay as they are.", "%{count} Windowizer 3 windows are left out.", "Saving changes your library file, which every model can use. Models that already use this style keep their own copy.", "It came from your library. Saving changes this model only; Update library shares the change.", "Update library", "Save to library", "%{count} styles in the library.",
 			"No library file yet. It's made when you add a style."
 		]
 
@@ -232,6 +232,12 @@ module Windowizer
 			Frame inset: how far the frame sits back from the wall face.
 			Mullion width / height: the bars between panes.
 			Glass inset: how far the glass sits back from the frame face.
+			A glass inset of 0 makes a butt-glazed (structural silicone)
+			window: the glass sits at the front and the frame and mullions
+			sit behind it, inside the frame thickness. Silicone joints (shown
+			only then, on by default) leaves a 1/4" (6 mm) silicone joint
+			between the panes, over the mullions; off, the panes meet edge
+			to edge. The frame width and glass thickness can't be 0 there.
 			Max wall thickness: walls thinner than this are cut through.
 			Front side only: build only the outer half (no cut through).
 			Join corners: selected faces that meet at a corner make one
@@ -797,7 +803,7 @@ module Windowizer
 			values_hash([@@vpanes, @@hpanes, @@framewidth, @@framethickness, @@frameinset,
 				@@framematerial, @@mullwidth, @@mullheight, @@glassinset, @@glassthickness,
 				@@glassmaterial, @@maxwallthickness, @@makegroup, @@frontonly, @@joincorners]).merge(
-				"tohead" => "No", "spandrelmaterial" => "")
+				"tohead" => "No", "spandrelmaterial" => "", "siliconejoints" => "Yes")
 		end
 
 
