@@ -171,7 +171,6 @@ module Windowizer
 			"New", "Edit",
 			"Select a window to edit it.",
 			"Editing one window. Apply rebuilds it.",
-			"Editing several windows at once is coming in Windowizer 5. Select one window.",
 			"Windowizer 3 window. Right-click it and choose Convert Windowizer 3 Window to rebuild it.",
 			"Frame inset, Front side only and Join corners can't change while editing; they set the wall opening.",
 			"Style:",
@@ -224,6 +223,10 @@ module Windowizer
 			pattern stays level too, repeating up to the head; with a *, its
 			whole repeats are counted where the opening is shortest. Across
 			a curved run the rows line up at every seam.
+			Run lines to the head (a style setting, off by default): level
+			mullions run on into a sloping head instead of stopping at the
+			vertical mullion, and the slivers they cut off get the Spandrel
+			material instead of glass.
 			A pane field that can't be read turns red and says why.
 			Frame width: the frame's face width. Frame thickness: its depth.
 			Frame inset: how far the frame sits back from the wall face.
@@ -240,19 +243,23 @@ module Windowizer
 			Styles are saved in the model.
 
 			Edit tab: select a window (made with Windowizer 4.4 or later) and
-			the dialog shows its settings; Apply rebuilds it. Frame inset,
+			the dialog shows its settings; Apply rebuilds it. Select several
+			windows to edit them together: fields that differ say mixed, and
+			Apply changes only the fields you change. Frame inset,
 			Front side only and Join corners are locked there, because they
 			set the wall opening. Select faces (or switch to New) to get your own values
-			back.
+			back. After Apply on the New tab, the new windows are selected
+			and the dialog switches to Edit, so you can adjust them.
 
 			Styles: a style is a named set of values kept in the model. Pick
 			one in the Style list to fill in its values; windows built with
 			it follow it. Changing a value switches the list back to
-			[custom], and picking [custom] brings back your own values. Change a styled window and
-			Apply asks whether to change the style for all its windows, or
-			just this one (it gets its own copy of the style, like
-			"Storefront A#01"). If no other window uses the style, Apply
-			just updates it. With no window selected, pick a style on the
+			[custom], and picking [custom] brings back your own values. When
+			you edit styled windows, "Changes go to" picks where Apply's
+			changes go: the selected windows only (they get their own copy
+			of the style, like "Storefront A#01"), or the style, which
+			rebuilds all its windows. If the selection is every window of
+			the style, Apply just updates it. With no window selected, pick a style on the
 			Edit tab to change it: Save and Apply rebuilds its windows, and
 			Save as... makes a new style. Right-click a window for Make
 			Unique and Select Same Style.
@@ -270,6 +277,14 @@ module Windowizer
 
 			Paint tool: Alt-click (Command on Mac) a window to pick up its
 			settings, then click faces or windows to apply them.
+
+			Right-click windows for Delete Window (Restore Face), which puts
+			the wall face back, and Group Window Parts, which gathers an
+			ungrouped window into a group. A window erased by hand can come
+			back: Find Missing Windows (Extensions > Windowizer) lists
+			them, and the dialog shows the list too. Restore puts the face
+			back and selects it, with the window's settings ready on the
+			New tab; Forget drops it from the list.
 		TEXT
 
 		@@dialog = nil
@@ -278,7 +293,7 @@ module Windowizer
 		@@edit_windows = []   # every window being edited (4.6)
 
 		# What the selection means for the dialog: edit one window, several
-		# windows (not yet), or new windows on faces.
+		# windows, or new windows on faces.
 		def selection_context
 			model = Sketchup.active_model
 			sel = model.selection
