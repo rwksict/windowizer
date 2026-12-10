@@ -232,8 +232,14 @@ class WindowMaker
 		return unless load_values(values)
 		save_last_values(values)
 		use_style(style_id)
+		@made = []
 		create_windows(@sel.grep(Sketchup::Face))
+		@made
 	end
+
+	# The windows create_windows made (4.6), found by comparing what's in
+	# the active entities before and after.
+	attr_reader :made
 
 
 
@@ -260,6 +266,8 @@ class WindowMaker
 			return if UI.messagebox(msg, MB_OKCANCEL) == IDCANCEL
 		end
 
+		before = made_windows_scan&.map(&:holder)
+		@made = []
 		@model.start_operation("Windowizer", true)
 		begin
 			adopt_library_style
@@ -273,6 +281,7 @@ class WindowMaker
 				cluster.length == 1 ? create_window(cluster[0]) : create_facet_window(cluster)
 			end
 			@model.commit_operation
+			@made = before ? (made_windows_scan || []).reject { |w| before.include?(w.holder) } : []
 		rescue PaneLayout::NoRoom => e
 			@model.abort_operation
 			UI.messagebox(e.message)
@@ -285,6 +294,14 @@ class WindowMaker
 	end
 
 
+
+	# The windows in the active entities, to find what create_windows made.
+	# Only a convenience: nil if it can't be worked out.
+	def made_windows_scan
+		WindowData.find_all(@model.active_entities.to_a).map { |w| w }
+	rescue StandardError
+		nil
+	end
 
 	def facemanager
 		# GET OPTIONS

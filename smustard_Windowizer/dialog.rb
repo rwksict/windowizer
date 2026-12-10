@@ -185,7 +185,7 @@ module Windowizer
 			"Library folder", "Change...", "Use default", "Open folder", "(default)",
 			"Same name in model and library", "Show both", "Show the model's", "Show the library's",
 			"Import and export", "Export model styles...", "Import into library...",
-			"Editing a library style.", "Saving changes your library file, which every model can use. Models that already use this style keep their own copy.", "It came from your library. Saving changes this model only; Update library shares the change.", "Update library", "Save to library", "%{count} styles in the library.",
+			"Editing a library style.", "Changes go to", "Selected windows only", "Style %{name} (%{count} windows)", "Their styles (%{count} windows)", "mixed", "(mixed)", "Editing %{count} windows. Apply changes only the fields you change; fields marked mixed stay as they are.", "%{count} Windowizer 3 windows are left out.", "Saving changes your library file, which every model can use. Models that already use this style keep their own copy.", "It came from your library. Saving changes this model only; Update library shares the change.", "Update library", "Save to library", "%{count} styles in the library.",
 			"No library file yet. It's made when you add a style."
 		]
 
@@ -274,7 +274,8 @@ module Windowizer
 
 		@@dialog = nil
 		@@watcher = nil
-		@@edit_window = nil   # WindowData::Window shown in the Edit tab
+		@@edit_window = nil   # WindowData::Window shown in the Edit tab (one)
+		@@edit_windows = []   # every window being edited (4.6)
 
 		# What the selection means for the dialog: edit one window, several
 		# windows (not yet), or new windows on faces.
@@ -285,15 +286,28 @@ module Windowizer
 			first = @@watcher ? @@watcher.first_kind : nil
 			first ||= windows.empty? ? :face : :window
 			@@edit_window = nil
+			@@edit_windows = []
 			if first == :window && windows.length == 1
 				w = windows.first
 				@@edit_window = w
+				@@edit_windows = [w]
 				style = w.style(model)
 				match = style ? nil : matching_style(w)
 				{ tab: "edit", kind: w.kind.to_s, values: last_values.merge(w.values),
-				  style: style && style_info(style), match: match && style_info(match) }
+				  style: style && style_info(style), match: match && style_info(match),
+				  scope: w.editable? ? edit_scope([w]) : nil }
 			elsif first == :window && windows.length > 1
-				{ tab: "edit", kind: "several", count: windows.length }
+				editable = windows.select(&:editable?)
+				return { tab: "edit", kind: "v3", count: windows.length } if editable.empty?
+				@@edit_windows = editable
+				all = editable.map { |w| last_values.merge(w.values) }
+				keys = all.map(&:keys).flatten.uniq
+				mixed = keys.reject { |k| all.map { |v| v[k].to_s }.uniq.length == 1 }
+				merged = Hash[keys.map { |k| [k, mixed.include?(k) ? "" : all[0][k]] }]
+				styles = editable.map { |w| w.style(model) }
+				style = styles.all? && styles.map(&:id).uniq.length == 1 ? styles[0] : nil
+				{ tab: "edit", kind: "multi", count: editable.length, skipped: windows.length - editable.length,
+				  values: merged, mixed: mixed, style: style && style_info(style), scope: edit_scope(editable) }
 			else
 				{ tab: "new", faces: face_sizes(sel.grep(Sketchup::Face).reject { |f| WindowData.find(f) }) }
 			end
@@ -369,27 +383,35 @@ module Windowizer
 				dialog.execute_script("Windowizer.init(#{dialog_state.to_json})")
 			end
 
-			dialog.add_action_callback("apply") do |_ctx, values, tab, style_id|
+			dialog.add_action_callback("apply") do |_ctx, values, tab, style_id, extra|
 				bind_model
 				style_id = style_id.to_s
+				extra ||= {}
 				if tab == "edit"
-					if @@edit_window && @@edit_window.valid? && @@edit_window.editable?
-						rebuilt = edit_window_apply(@@edit_window, values, style_id)
-						if rebuilt
-							@@edit_window = rebuilt
-							# Keep the rebuilt window selected, so the tab stays on Edit.
-							@model.selection.clear
-							@model.selection.add(window_pieces(rebuilt))
-							refresh_styles(dialog)
-							dialog.execute_script("Windowizer.setContext(#{selection_context.to_json})")
-						end
-					else
+					windows = @@edit_windows.select { |w| w.valid? && w.editable? }
+					if windows.empty?
 						UI.messagebox(Strings["Select a window to edit it."])
+						next
+					end
+					changed = extra["changed"] || values.keys
+					rebuilt = edit_windows(windows, values, style_id, changed, extra["scope"].to_s)
+					if rebuilt
+						# Keep the rebuilt windows selected, so the tab stays on Edit.
+						@model.selection.clear
+						rebuilt.each { |w| @model.selection.add(window_pieces(w)) }
+						refresh_styles(dialog)
+						dialog.execute_script("Windowizer.setContext(#{selection_context.to_json})")
 					end
 				elsif Sketchup.active_model.selection.grep(Sketchup::Face).empty?
 					UI.messagebox(Strings["Select one or more faces first."])
 				else
-					apply(values, style_id)
+					made = apply(values, style_id)
+					# Select what was built, so the dialog goes to Edit and the
+					# next Apply tunes it (4.6).
+					if made && !made.empty?
+						@model.selection.clear
+						made.each { |w| @model.selection.add(window_pieces(w)) }
+					end
 				end
 			end
 
@@ -609,35 +631,6 @@ module Windowizer
 				settings:  settings_state,
 				context:   selection_context
 			}
-		end
-
-
-
-		# Edit tab, Apply on one window. A window that follows a style (used
-		# by other windows too) and now has different values asks whether to change the style for all
-		# its windows or make this one unique. style_id is the style the page
-		# says the values still match ("" when they were changed).
-		def edit_window_apply(window, values, style_id)
-			style = window.style(@model)
-			return rebuild_window(window, values, style_id) unless style && style_id.empty?
-
-			count = WindowData.windows_with_style(style, @model).length
-			# Only this window uses the style (a fresh Basic#01, say): no
-			# other window changes, so just update it. Saves a question on
-			# every Apply while tuning.
-			if count <= 1
-				return nil unless update_style(style, values)
-				return WindowData.find_all([window.holder]).first || WindowData.all_windows(@model).find { |w| w.id == window.id }
-			end
-			question = format(Strings["Change the style %{name}?\n\nYes: change the style and rebuild all %{count} windows that use it.\nNo: change just this window. It gets its own copy of the style, %{copy}."],
-				name: style.name, count: count, copy: StyleStore.unique_name(@model, style.name))
-			case UI.messagebox(question, MB_YESNOCANCEL)
-			when IDYES
-				return nil unless update_style(style, values)
-				WindowData.find_all([window.holder]).first || WindowData.all_windows(@model).find { |w| w.id == window.id }
-			when IDNO
-				rebuild_as_unique(window, values)
-			end
 		end
 
 

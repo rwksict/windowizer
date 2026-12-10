@@ -74,6 +74,14 @@
 	#contextnote.on { display: block; }
 	#contexttext { white-space: pre-line; }
 	#contextnote .style { display: block; margin-top: 2px; color: var(--muted); }
+	input.mixed::placeholder { color: #8a6d00; font-style: italic; }
+	#scoperow { display: none; margin: -2px 0 8px; font-size: 12px; }
+	#scoperow.on { display: block; }
+	#scoperow .seg { display: flex; margin-top: 3px; }
+	#scoperow .seg button { flex: 1; border-radius: 0; padding: 4px 6px; font-size: 12px; }
+	#scoperow .seg button:first-child { border-radius: 3px 0 0 3px; }
+	#scoperow .seg button:last-child { border-radius: 0 3px 3px 0; border-left: 0; }
+	#scoperow .seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 	input:disabled { background: #eee; color: var(--muted); }
 	#usestyle { display: none; margin-top: 4px; padding: 1px 8px; font-size: 12px; }
 	#usestyle.on { display: inline-block; }
@@ -106,6 +114,9 @@
 </div>
 <div id="mainpanel">
 <div id="contextnote"><span id="contexttext"></span><span class="style" id="contextstyle"></span><button type="button" id="usestyle"></button></div>
+<div id="scoperow"><span data-text="Changes go to"></span>
+	<div class="seg"><button type="button" id="scopestyle"></button><button type="button" id="scopeselected" data-text="Selected windows only"></button></div>
+</div>
 
 <div class="row"><label for="stylelist" data-text="Style"></label><select id="stylelist"></select></div>
 <div class="gap"></div>
@@ -205,6 +216,62 @@ var Windowizer = (function () {
 
 	function $(id) { return document.getElementById(id); }
 	function t(key) { return text[key] || key; }
+
+	// ---- several windows (4.6) ------------------------------------------
+	// A field whose windows differ shows "mixed" and is left alone unless
+	// you change it; Apply sends only the fields you changed.
+	var mixed = {};
+	var dirty = {};
+	var scope = "selected";   // where an Edit change goes: "style" or "selected"
+	var scopeKey = "";
+
+	function markMixed(list) {
+		mixed = {};
+		(list || []).forEach(function (k) { mixed[k] = true; });
+		TEXT_FIELDS.forEach(function (id) {
+			$(id).classList.toggle("mixed", !!mixed[id]);
+			$(id).placeholder = mixed[id] ? t("mixed") : "";
+		});
+		["makegroup", "frontonly", "joincorners"].forEach(function (id) { $(id).indeterminate = !!mixed[id]; });
+		["framematerial", "glassmaterial"].forEach(function (id) {
+			if (!mixed[id]) return;
+			var select = $(id);
+			select.insertBefore(new Option(t("(mixed)"), ""), select.firstChild);
+			select.value = "";
+		});
+	}
+
+	function fieldEdited(id) {
+		if (mixed[id]) {
+			delete mixed[id];
+			if ($(id).classList) $(id).classList.remove("mixed");
+			if ($(id).tagName === "INPUT" && $(id).type === "text") $(id).placeholder = "";
+		}
+		dirty[id] = true;
+	}
+
+	function changedFields() {
+		return Object.keys(dirty);
+	}
+
+	function showScope(ctx) {
+		var sc = ctx && ctx.scope;
+		var on = tab === "edit" && !styleEdit && !!sc && sc.outside;
+		$("scoperow").classList.toggle("on", on);
+		if (!sc) return;
+		var key = sc.styles.map(function (s) { return s.id; }).join(",");
+		if (key !== scopeKey) { scope = "selected"; scopeKey = key; }
+		$("scopestyle").textContent = sc.styles.length === 1 ?
+			t("Style %{name} (%{count} windows)").replace("%{name}", sc.styles[0].name).replace("%{count}", sc.styles[0].total) :
+			t("Their styles (%{count} windows)").replace("%{count}", sc.total);
+		$("scopestyle").classList.toggle("on", scope === "style");
+		$("scopeselected").classList.toggle("on", scope === "selected");
+	}
+
+	function setScope(which) {
+		scope = which;
+		showScope(lastEdit);
+	}
 
 	function fillMaterials(selectId, current) {
 		var select = $(selectId);
@@ -320,7 +387,7 @@ var Windowizer = (function () {
 	function updateStyleHint() {
 		var name = $("stylename").value.trim();
 		$("stylehint").textContent = styleNamed(name) ? t("A style with this name will be replaced.") : "";
-		$("savestyle").disabled = name === "" || !panesOK();
+		$("savestyle").disabled = name === "" || !panesOK() || Object.keys(mixed).length > 0;
 	}
 
 	// ---- New / Edit tabs ------------------------------------------------
@@ -370,6 +437,7 @@ var Windowizer = (function () {
 	}
 
 	function checkPanes(id) {
+		if (mixed[id] && $(id).value === "") { paneProblems[id] = ""; refreshApply(); return; }
 		call("checkPanes", id, $(id).value);
 	}
 
@@ -384,6 +452,7 @@ var Windowizer = (function () {
 		styleEdit = style;
 		var library = !!style && style.scope === "library";
 		document.body.classList.toggle("styleedit", !!style);
+		if (style) $("scoperow").classList.remove("on");
 		document.body.classList.toggle("libraryedit", library);
 		$("stylesaveapply").textContent = t(library ? "Save to library" : "Save and Apply");
 	}
@@ -447,6 +516,9 @@ var Windowizer = (function () {
 
 	function enterNew() {
 		setStyleEdit(null);
+		markMixed([]);
+		dirty = {};
+		$("scoperow").classList.remove("on");
 		if (tab === "edit") {
 			if (working) setValues(working.values);
 			styleSource = working ? working.source : null;
@@ -471,19 +543,28 @@ var Windowizer = (function () {
 		if (!ctx) {
 			note(t("Select a window, or pick a style to edit it."));
 			setApplyAllowed(false);
-		} else if (ctx.kind === "several") {
-			note(t("Editing several windows at once is coming in Windowizer 5. Select one window."));
-			setApplyAllowed(false);
-		} else if (ctx.kind === "v3") {
+		} else if (ctx.kind === "multi") {
+			markMixed([]);
 			setValues(ctx.values);
+			markMixed(ctx.mixed);
+			if (ctx.style) styleSource = { id: ctx.style.id, name: ctx.style.name, values: JSON.stringify(getValues()) };
+			var msg = t("Editing %{count} windows. Apply changes only the fields you change; fields marked mixed stay as they are.").replace("%{count}", ctx.count);
+			if (ctx.skipped) msg += "\n" + t("%{count} Windowizer 3 windows are left out.").replace("%{count}", ctx.skipped);
+			note(msg, ctx.style);
+			setApplyAllowed(true);
+		} else if (ctx.kind === "v3") {
+			if (ctx.values) setValues(ctx.values);
 			note(t("Windowizer 3 window. Right-click it and choose Convert Windowizer 3 Window to rebuild it."));
 			setApplyAllowed(false);
 		} else {
+			markMixed([]);
 			setValues(ctx.values);
 			if (ctx.style) styleSource = { id: ctx.style.id, name: ctx.style.name, values: JSON.stringify(getValues()) };
 			note(t("Editing one window. Apply rebuilds it."), ctx.style, ctx.match);
 			setApplyAllowed(true);
 		}
+		dirty = {};
+		showScope(ctx);
 	}
 
 	// From SketchUp whenever the selection changes.
@@ -506,7 +587,7 @@ var Windowizer = (function () {
 	}
 
 	function editingWindow() {
-		return tab === "edit" && lastEdit && (lastEdit.kind === "group" || lastEdit.kind === "ungrouped");
+		return tab === "edit" && lastEdit && (lastEdit.kind === "group" || lastEdit.kind === "ungrouped" || lastEdit.kind === "multi");
 	}
 
 	// From SketchUp after a style is loaded or saved; style is {id, name,
@@ -515,7 +596,9 @@ var Windowizer = (function () {
 	function styleLoaded(style, values) {
 		var keep = {};
 		if (editingWindow()) LOCKED_IN_EDIT.forEach(function (id) { keep[id] = $(id).type === "checkbox" ? ($(id).checked ? "Yes" : "No") : $(id).value; });
+		var keepMixed = LOCKED_IN_EDIT.filter(function (id) { return mixed[id]; });
 		setValues(Object.assign({}, values, keep));
+		markMixed(editingWindow() ? keepMixed : []);
 		styleSource = { id: style.id, name: style.name, values: JSON.stringify(getValues()) };
 		showStyle(style.id);
 		if (tab === "edit" && !editingWindow()) {
@@ -527,7 +610,9 @@ var Windowizer = (function () {
 	}
 
 	function apply() {
-		if (!$("apply").disabled) call("apply", getValues(), tab, currentStyle());
+		if ($("apply").disabled) return;
+		var extra = tab === "edit" ? { changed: changedFields(), scope: scope } : {};
+		call("apply", getValues(), tab, currentStyle(), extra);
 	}
 
 	function init(state) {
@@ -577,7 +662,7 @@ var Windowizer = (function () {
 		$("stylelist").addEventListener("change", styleChosen);
 		document.querySelectorAll(".row input, .row select").forEach(function (el) {
 			if (el.id === "stylelist") return;
-			el.addEventListener(el.type === "text" ? "input" : "change", valuesEdited);
+			el.addEventListener(el.type === "text" ? "input" : "change", function () { fieldEdited(el.id); valuesEdited(); });
 		});
 		$("savestyle").addEventListener("click", function () {
 			var name = $("stylename").value.trim();
@@ -595,6 +680,8 @@ var Windowizer = (function () {
 			if (styleEdit && panesOK()) call("styleSaveAs", styleEdit.id, getValues());
 		});
 		$("usestyle").addEventListener("click", function () { call("useStyle", this.dataset.id); });
+		$("scopestyle").addEventListener("click", function () { setScope("style"); });
+		$("scopeselected").addEventListener("click", function () { setScope("selected"); });
 		$("tabsettings").addEventListener("click", function () { showSettings(true); });
 		$("tabnew").addEventListener("click", function () { showSettings(false); });
 		$("tabedit").addEventListener("click", function () { showSettings(false); });
