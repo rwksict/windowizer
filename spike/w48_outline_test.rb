@@ -745,6 +745,9 @@ module W48Test
 			nfaces = build_contents(g, local, nl, st[:inset]) if action
 			write_state(g, local, nl, loop_edges, rebuilds: st[:rebuilds] + (action ? 1 : 0))
 			model.commit_operation
+			# A change made from a timer isn't always drawn until the mouse
+			# moves; ask for a redraw.
+			model.active_view.invalidate
 			ms = ((Time.now - t0) * 1000).round(1)
 			if action
 				log(tag, "REBUILT group: #{local.length} corners, #{nfaces} faces, #{ms} ms, rebuild ##{st[:rebuilds] + 1}, #{@merge_undo ? 'merged into the last undo step' : 'own undo step'}")
