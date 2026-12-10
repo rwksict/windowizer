@@ -185,7 +185,7 @@ module Windowizer
 			"Library folder", "Change...", "Use default", "Open folder", "(default)",
 			"Same name in model and library", "Show both", "Show the model's", "Show the library's",
 			"Import and export", "Export model styles...", "Import into library...",
-			"Editing a library style.", "Changes go to", "Selected windows only", "Style %{name} (%{count} windows)", "Their styles (%{count} windows)", "mixed", "(mixed)", "Editing %{count} windows. Apply changes only the fields you change; fields marked mixed stay as they are.", "%{count} Windowizer 3 windows are left out.", "Saving changes your library file, which every model can use. Models that already use this style keep their own copy.", "It came from your library. Saving changes this model only; Update library shares the change.", "Update library", "Save to library", "%{count} styles in the library.",
+			"Editing a library style.", "Changes go to", "Missing windows", "Restore", "Forget", "Restore all", "Forget all", "These windows were erased by hand. Restore puts their faces back.", "%{count} faces", "Window", "in %{name}", "Settings from the window that was here.", "Selected windows only", "Style %{name} (%{count} windows)", "Their styles (%{count} windows)", "mixed", "(mixed)", "Editing %{count} windows. Apply changes only the fields you change; fields marked mixed stay as they are.", "%{count} Windowizer 3 windows are left out.", "Saving changes your library file, which every model can use. Models that already use this style keep their own copy.", "It came from your library. Saving changes this model only; Update library shares the change.", "Update library", "Save to library", "%{count} styles in the library.",
 			"No library file yet. It's made when you add a style."
 		]
 
@@ -309,8 +309,21 @@ module Windowizer
 				{ tab: "edit", kind: "multi", count: editable.length, skipped: windows.length - editable.length,
 				  values: merged, mixed: mixed, style: style && style_info(style), scope: edit_scope(editable) }
 			else
-				{ tab: "new", faces: face_sizes(sel.grep(Sketchup::Face).reject { |f| WindowData.find(f) }) }
+				faces = sel.grep(Sketchup::Face).reject { |f| WindowData.find(f) }
+				{ tab: "new", faces: face_sizes(faces), restored: restored_info(faces) }
 			end
+		end
+
+		# Faces put back by Delete Window carry the window's settings; when
+		# every selected face carries the same, the New tab offers them.
+		def restored_info(faces)
+			return nil if faces.empty?
+			found = faces.map { |f| [f.get_attribute(WindowData::DICT, "restored"), f.get_attribute(WindowData::DICT, "restored_style").to_s] }
+			return nil if found.any? { |json, _| json.nil? } || found.uniq.length != 1
+			settings = JSON.parse(found[0][0]) rescue nil
+			return nil unless settings
+			style = StyleStore.find(found[0][1], @model)
+			{ values: last_values.merge(WindowData.values_from_settings(settings)), style: style && style_info(style) }
 		end
 
 		# Sizes of the selected faces, to help pick pane sizes: the run
@@ -590,6 +603,25 @@ module Windowizer
 				dialog.execute_script("Windowizer.setSettings(#{settings_state.to_json})")
 			end
 
+			# Find Missing Windows (4.6).
+			dialog.add_action_callback("restoreMissing") do |_ctx, ids|
+				bind_model
+				records = Registry.all(@model).select { |r| ids.include?(r["id"]) }
+				_faces, skipped = restore_missing(records)
+				unless skipped.empty?
+					UI.messagebox(format(Strings["%{count} windows weren't restored because their wall is gone. They stay on the list until you Forget them."], count: skipped.length))
+				end
+				dialog.execute_script("Windowizer.setMissing(#{missing_list.to_json})")
+			end
+
+			dialog.add_action_callback("forgetMissing") do |_ctx, ids|
+				bind_model
+				@model.start_operation("Forget Windowizer Windows", true)
+				ids.each { |id| Registry.forget(id, @model) }
+				@model.commit_operation
+				dialog.execute_script("Windowizer.setMissing(#{missing_list.to_json})")
+			end
+
 			# Checks a pane field as it's typed (4.5.5).
 			dialog.add_action_callback("checkPanes") do |_ctx, id, text|
 				_rule, problem = PaneLayout.parse(text)
@@ -615,6 +647,31 @@ module Windowizer
 			maker = new_for_tool
 			maker.refresh_styles(dialog)
 			dialog.execute_script("Windowizer.setContext(#{maker.selection_context.to_json})")
+			dialog.execute_script("Windowizer.setMissing(#{maker.missing_list.to_json})")
+		end
+
+		# Windows erased by hand (Find Missing Windows), for the page.
+		def missing_list
+			Registry.check(@model).map { |r| missing_info(r) }
+		rescue StandardError
+			[]
+		end
+
+		def missing_info(rec)
+			size = begin
+				pts = rec["outline"].map { |a| Geom::Point3d.new(*a) }
+				axes = Geom::Vector3d.new(*rec["normal"]).axes
+				flat = pts.map { |p| [Geom::Vector3d.new(p.x, p.y, p.z).dot(axes[0]), Geom::Vector3d.new(p.x, p.y, p.z).dot(axes[1])] }
+				w = flat.map(&:first).minmax.reverse.inject(:-)
+				h = flat.map(&:last).minmax.reverse.inject(:-)
+				"#{w.to_l} x #{h.to_l}"
+			rescue StandardError
+				""
+			end
+			place = rec["place"] == "model" ? nil : @model.definitions.find { |d| d.persistent_id.to_s == rec["place"].to_s }
+			name = rec["style_name"].to_s.empty? ? Strings["Window"] : rec["style_name"]
+			size = format(Strings["%{count} faces"], count: rec["facets"].length) if rec["facets"]
+			{ id: rec["id"], name: name, size: size, place: place ? place.name : "" }
 		end
 
 
@@ -629,7 +686,8 @@ module Windowizer
 				values:    values,
 				styles:    style_list,
 				settings:  settings_state,
-				context:   selection_context
+				context:   selection_context,
+				missing:   missing_list
 			}
 		end
 

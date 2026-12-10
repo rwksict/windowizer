@@ -75,6 +75,13 @@
 	#contexttext { white-space: pre-line; }
 	#contextnote .style { display: block; margin-top: 2px; color: var(--muted); }
 	input.mixed::placeholder { color: #8a6d00; font-style: italic; }
+	#missing { display: none; margin-bottom: 10px; padding: 6px 8px; border: 1px solid #d98080; background: #fdf1f1; border-radius: 3px; font-size: 12px; }
+	#missing.on { display: block; }
+	#missing .head { font-weight: 600; }
+	#missing .item { display: grid; grid-template-columns: 1fr auto auto; gap: 4px; align-items: center; padding: 3px 0; border-top: 1px solid #f0d0d0; }
+	#missing .item .what small { display: block; color: var(--muted); }
+	#missing button { padding: 2px 8px; font-size: 12px; }
+	#missing .all { display: flex; gap: 6px; justify-content: flex-end; margin-top: 4px; }
 	#scoperow { display: none; margin: -2px 0 8px; font-size: 12px; }
 	#scoperow.on { display: block; }
 	#scoperow .seg { display: flex; margin-top: 3px; }
@@ -113,6 +120,10 @@
 	<button type="button" id="tabsettings" data-text="Settings"></button>
 </div>
 <div id="mainpanel">
+<div id="missing"><div class="head" data-text="Missing windows"></div><div data-text="These windows were erased by hand. Restore puts their faces back."></div>
+	<div id="missinglist"></div>
+	<div class="all"><button type="button" id="restoreall" data-text="Restore all"></button><button type="button" id="forgetall" data-text="Forget all"></button></div>
+</div>
 <div id="contextnote"><span id="contexttext"></span><span class="style" id="contextstyle"></span><button type="button" id="usestyle"></button></div>
 <div id="scoperow"><span data-text="Changes go to"></span>
 	<div class="seg"><button type="button" id="scopestyle"></button><button type="button" id="scopeselected" data-text="Selected windows only"></button></div>
@@ -266,6 +277,43 @@ var Windowizer = (function () {
 			t("Their styles (%{count} windows)").replace("%{count}", sc.total);
 		$("scopestyle").classList.toggle("on", scope === "style");
 		$("scopeselected").classList.toggle("on", scope === "selected");
+	}
+
+	// ---- Find Missing Windows (4.6) ---------------------------------------
+	var missing = [];
+
+	function setMissing(list) {
+		missing = list || [];
+		var box = $("missinglist");
+		box.textContent = "";
+		missing.forEach(function (m) {
+			var row = document.createElement("div");
+			row.className = "item";
+			var what = document.createElement("div");
+			what.className = "what";
+			what.textContent = m.name;
+			var small = document.createElement("small");
+			small.textContent = m.size + (m.place ? " " + t("in %{name}").replace("%{name}", m.place) : "");
+			what.appendChild(small);
+			var restore = document.createElement("button");
+			restore.type = "button";
+			restore.textContent = t("Restore");
+			restore.addEventListener("click", function () { call("restoreMissing", [m.id]); });
+			var forget = document.createElement("button");
+			forget.type = "button";
+			forget.textContent = t("Forget");
+			forget.addEventListener("click", function () { call("forgetMissing", [m.id]); });
+			row.appendChild(what);
+			row.appendChild(restore);
+			row.appendChild(forget);
+			box.appendChild(row);
+		});
+		document.querySelector("#missing .all").style.display = missing.length > 1 ? "flex" : "none";
+		$("missing").classList.toggle("on", missing.length > 0);
+	}
+
+	function missingIds() {
+		return missing.map(function (m) { return m.id; });
 	}
 
 	function setScope(which) {
@@ -528,7 +576,15 @@ var Windowizer = (function () {
 		working = null;
 		showTab("new");
 		lock(false);
-		note(facesNote(lastNew && lastNew.faces));
+		var r = lastNew && lastNew.restored;
+		if (r) {
+			// A face put back by Delete Window: offer the window's settings.
+			setValues(r.values);
+			styleSource = r.style ? { id: r.style.id, name: r.style.name, values: JSON.stringify(getValues()) } : null;
+			showStyle(r.style && r.style.id);
+		}
+		var faces = facesNote(lastNew && lastNew.faces);
+		note(r ? t("Settings from the window that was here.") + (faces ? "\n" + faces : "") : faces);
 		setApplyAllowed(true);
 	}
 
@@ -623,6 +679,7 @@ var Windowizer = (function () {
 			el.textContent = t(el.getAttribute("data-text"));
 		});
 		$("stylename").placeholder = t("Style name");
+		setMissing(state.missing);
 		setValues(state.values || {});
 		customValues = getValues();
 		fillStyles();
@@ -681,6 +738,8 @@ var Windowizer = (function () {
 		});
 		$("usestyle").addEventListener("click", function () { call("useStyle", this.dataset.id); });
 		$("scopestyle").addEventListener("click", function () { setScope("style"); });
+		$("restoreall").addEventListener("click", function () { call("restoreMissing", missingIds()); });
+		$("forgetall").addEventListener("click", function () { call("forgetMissing", missingIds()); });
 		$("scopeselected").addEventListener("click", function () { setScope("selected"); });
 		$("tabsettings").addEventListener("click", function () { showSettings(true); });
 		$("tabnew").addEventListener("click", function () { showSettings(false); });
@@ -705,7 +764,7 @@ var Windowizer = (function () {
 
 	return { init: init, setValues: setValues, setStyles: setStyles, setMaterials: setMaterials,
 		setContext: setContext, styleLoaded: styleLoaded, getValues: getValues,
-		setSettings: setSettings, styleDeleted: styleDeleted, paneChecked: paneChecked };
+		setSettings: setSettings, styleDeleted: styleDeleted, paneChecked: paneChecked, setMissing: setMissing };
 })();
 </script>
 </body>
