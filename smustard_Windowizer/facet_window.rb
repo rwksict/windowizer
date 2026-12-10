@@ -109,7 +109,7 @@ class WindowMaker
 					depths = walls
 					cut = { "mode" => "through", "depths" => depths }
 				else
-					depths = facets.map { (@framethickness + @frameinset).to_f }
+					depths = facets.map { (window_depth + @frameinset).to_f }
 					cut = { "mode" => "open", "depths" => depths }
 				end
 			end

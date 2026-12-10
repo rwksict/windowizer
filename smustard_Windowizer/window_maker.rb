@@ -202,9 +202,6 @@ class WindowMaker
 			end
 			if lengths["glassthickness"] && lengths["glassthickness"] <= 0
 				errors << "#{LABELS["glassthickness"]} must be more than zero for butt glazing (glass inset 0)"
-			elsif @values["frontonly"] != "Yes" && lengths["glassthickness"] && lengths["framethickness"] &&
-					lengths["framethickness"] <= lengths["glassthickness"]
-				errors << "#{LABELS["framethickness"]} must be more than the glass thickness for butt glazing (glass inset 0)"
 			end
 		end
 
@@ -383,12 +380,12 @@ class WindowMaker
 						face.pushpull(-dist)
 						cut = { "mode" => "through", "depth" => dist.to_f }
 					else
-						face.pushpull(-(@framethickness+@frameinset))
-						cut = { "mode" => "open", "depth" => (@framethickness+@frameinset).to_f }
+						face.pushpull(-(window_depth+@frameinset))
+						cut = { "mode" => "open", "depth" => (window_depth+@frameinset).to_f }
 						rpt,rv1 = raytest_local(vpt,v1)
 						if rpt && rv1
 							rv1.each do |rventity|
-								if (vpt.distance(rpt) <= (@framethickness+@frameinset) && rventity.is_a?(Sketchup::Face))
+								if (vpt.distance(rpt) <= (window_depth+@frameinset) && rventity.is_a?(Sketchup::Face))
 									rventity.erase!
 									break
 								end
@@ -397,8 +394,8 @@ class WindowMaker
 					end
 				else
 #					puts "no intersected geometry\nrpt: #{rpt}\trv1: #{rv1}"
-					face.pushpull(-(@framethickness+@frameinset))
-					cut = { "mode" => "open", "depth" => (@framethickness+@frameinset).to_f }
+					face.pushpull(-(window_depth+@frameinset))
+					cut = { "mode" => "open", "depth" => (window_depth+@frameinset).to_f }
 					rpt,rv1 = raytest_local(vpt,v1)
 					if rpt && rv1
 						rv1.each do |rventity|
@@ -519,7 +516,8 @@ class WindowMaker
 			v2.length = 4
 		end
 		# Butt glazing (4.7): the glass face stays where the frame face
-		# would be, and the whole frame moves back behind the glass.
+		# would be, and the whole frame (its full thickness) moves back
+		# behind the glass.
 		ssg = butt_glazed?
 		depth = @framethickness
 		if ssg
@@ -528,7 +526,6 @@ class WindowMaker
 			to_back.length = @glassthickness
 			to_front = to_back.reverse
 			@points = @points.map { |p| p.offset(to_back) }
-			depth = @framethickness - @glassthickness
 		end
 
 		frameface = @frame.entities.add_face(@points)
@@ -932,6 +929,12 @@ class WindowMaker
 	# mullions all behind the glass.
 	def butt_glazed?
 		@glassinset.to_f.abs < SSG_TOLERANCE
+	end
+
+	# How deep the window goes into the wall from its front: the frame
+	# thickness, plus the glass in front of it when butt glazed.
+	def window_depth
+		butt_glazed? ? @framethickness + @glassthickness : @framethickness
 	end
 
 	# The butt-glazed glass: each pane hole of the subframe grown out over

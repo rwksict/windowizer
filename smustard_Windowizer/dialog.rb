@@ -234,10 +234,10 @@ module Windowizer
 			Glass inset: how far the glass sits back from the frame face.
 			A glass inset of 0 makes a butt-glazed (structural silicone)
 			window: the glass sits at the front and the frame and mullions
-			sit behind it, inside the frame thickness. Silicone joints (shown
-			only then, on by default) leaves a 1/4" (6 mm) silicone joint
-			between the panes, over the mullions; off, the panes meet edge
-			to edge. The frame width and glass thickness can't be 0 there.
+			sit behind it (the window is glass plus frame thickness deep).
+			Silicone joints (shown only then, on by default) leaves a 1/4"
+			(6 mm) silicone joint between the panes, over the mullions; off,
+			the panes meet edge to edge. The frame width and glass thickness can't be 0 there.
 			Max wall thickness: walls thinner than this are cut through.
 			Front side only: build only the outer half (no cut through).
 			Join corners: selected faces that meet at a corner make one
