@@ -33,7 +33,8 @@ on the console: `W48Test.mode = :edges`, `W48Test.inset = 6`,
 Run each with mode **both** first, then repeat the interesting ones with
 **edges** and with **model**, noting which detector fired and how often.
 
-Set up
+### Set up
+
 1. Opening inside a wall face (fully bounded), like the snip.
 2. Opening at the bottom corner of a wall (partially bounded).
 3. A whole wall face of a box (edges shared with faces at an angle).
@@ -41,7 +42,8 @@ Set up
 5. Two adjacent faces selected together, sharing an edge.
 6. A non-rectangular face (L-shape or sloped head).
 
-Change the outline
+### Change the outline
+
 7. Move one edge of the opening within the wall plane.
 8. Move one corner (vertex) of the opening.
 9. Stretch the whole wall with Scale or Move so the opening edges move.
@@ -55,7 +57,8 @@ Change the outline
 14. Move the wall and the group together (should log "unchanged").
 15. Move only the group (it should snap back to the opening).
 
-Undo
+### Undo
+
 16. After step 7, Undo once. With merge on, the edge and the group should
     both go back in one step and the log should say "unchanged".
 17. Redo, then Undo again. Check that Redo still works.
@@ -63,7 +66,8 @@ Undo
     refit and the log should report a MISMATCH without rebuilding.
 19. Undo the W4.8 Test setup itself, then Redo it.
 
-Persistence
+### Persistence
+
 20. Save, close and reopen the model; Report should list the windows, and
     moving an edge should still refit.
 
