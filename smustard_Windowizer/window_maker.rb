@@ -194,14 +194,14 @@ class WindowMaker
 		if lengths["maxwallthickness"] && lengths["maxwallthickness"] <= 0
 			errors << "#{LABELS["maxwallthickness"]} must be more than zero"
 		end
-		# Butt glazing (4.7): a glass inset of 0 puts the glass at the front
-		# with the whole frame behind it.
-		if lengths["glassinset"] && lengths["glassinset"].to_f.abs < SSG_TOLERANCE
+		# Butt glazing (4.7): the glass at the front with the whole frame
+		# behind it. The glass inset is ignored.
+		if @values["buttglazed"] == "Yes"
 			if lengths["framewidth"] && lengths["framewidth"] <= 0
-				errors << "#{LABELS["framewidth"]} must be more than zero for butt glazing (glass inset 0)"
+				errors << "#{LABELS["framewidth"]} must be more than zero for butt glazing"
 			end
 			if lengths["glassthickness"] && lengths["glassthickness"] <= 0
-				errors << "#{LABELS["glassthickness"]} must be more than zero for butt glazing (glass inset 0)"
+				errors << "#{LABELS["glassthickness"]} must be more than zero for butt glazing"
 			end
 		end
 
@@ -237,6 +237,8 @@ class WindowMaker
 		# Silicone joints (4.7, butt glazing only): 1/4" joints between the
 		# panes, over the mullions.
 		@siliconejoints = @values["siliconejoints"] != "No"
+		@buttglazed = @values["buttglazed"] == "Yes"
+		@glassinset = 0.to_l if @buttglazed
 
 		true
 	end
@@ -921,14 +923,12 @@ class WindowMaker
 
 	# Width of the silicone joints between butt-glazed panes: 1/4" (6 mm).
 	SSG_JOINT = 0.25
-	# A glass inset closer to 0 than this counts as 0.
-	SSG_TOLERANCE = 1e-4
-
-	# True when the glass sits at the front of the frame (glass inset 0):
-	# 2-sided structural silicone glazing, with the head, sill, jambs and
-	# mullions all behind the glass.
+	# True when Butt glazed is on: 2-sided structural silicone glazing,
+	# with the glass at the front and the head, sill, jambs and mullions
+	# all behind it. (A glass inset of 0 without it still leaves the panes
+	# open, as before 4.7.)
 	def butt_glazed?
-		@glassinset.to_f.abs < SSG_TOLERANCE
+		@buttglazed ? true : false
 	end
 
 	# How deep the window goes into the wall from its front: the frame

@@ -151,6 +151,7 @@
 <div class="row"><label for="mullheight" data-text="Mullion height"></label><input type="text" id="mullheight"></div>
 
 <div class="gap"></div>
+<div class="row check"><label for="buttglazed" data-text="Butt glazed"></label><input type="checkbox" id="buttglazed"></div>
 <div class="row"><label for="glassinset" data-text="Glass inset"></label><input type="text" id="glassinset"></div>
 <div class="row check" id="siliconerow"><label for="siliconejoints" data-text="Silicone joints"></label><input type="checkbox" id="siliconejoints"></div>
 <div class="row"><label for="glassthickness" data-text="Glass thickness"></label><input type="text" id="glassthickness"></div>
@@ -250,7 +251,7 @@ var Windowizer = (function () {
 			$(id).classList.toggle("mixed", !!mixed[id]);
 			$(id).placeholder = mixed[id] ? t("mixed") : "";
 		});
-		["makegroup", "frontonly", "joincorners", "tohead", "siliconejoints"].forEach(function (id) { $(id).indeterminate = !!mixed[id]; });
+		["makegroup", "frontonly", "joincorners", "tohead", "buttglazed", "siliconejoints"].forEach(function (id) { $(id).indeterminate = !!mixed[id]; });
 		showSilicone();
 		["framematerial", "glassmaterial", "spandrelmaterial"].forEach(function (id) {
 			if (!mixed[id]) return;
@@ -429,6 +430,7 @@ var Windowizer = (function () {
 		$("tohead").checked = values.tohead === "Yes";
 		fillMaterials("spandrelmaterial", values.spandrelmaterial || "SpandrelColor");
 		$("siliconejoints").checked = values.siliconejoints !== "No";
+		$("buttglazed").checked = values.buttglazed === "Yes";
 		showSpandrel();
 		showSilicone();
 	}
@@ -445,6 +447,7 @@ var Windowizer = (function () {
 		values.tohead = $("tohead").checked ? "Yes" : "No";
 		values.spandrelmaterial = $("spandrelmaterial").value;
 		values.siliconejoints = $("siliconejoints").checked ? "Yes" : "No";
+		values.buttglazed = $("buttglazed").checked ? "Yes" : "No";
 		return values;
 	}
 
@@ -710,12 +713,12 @@ var Windowizer = (function () {
 		document.body.classList.toggle("tohead", $("tohead").checked);
 	}
 
-	// Silicone joints only applies to butt glazing: a glass inset of 0
-	// (in any unit), or mixed when editing several windows.
+	// Butt glazed turns off Glass inset (the glass is at the front) and
+	// shows Silicone joints. Mixed (editing several windows) shows both.
 	function showSilicone() {
-		var text = $("glassinset").value.trim();
-		var zero = /^[+-]?0*[.,]?0*\s*(mm|cm|m|"|in|'|ft)?$/i.test(text) && /0/.test(text);
-		document.body.classList.toggle("ssg", zero || !!mixed.glassinset);
+		var on = $("buttglazed").checked && !$("buttglazed").indeterminate;
+		document.body.classList.toggle("ssg", on || !!mixed.buttglazed);
+		$("glassinset").disabled = on;
 	}
 
 	function setMaterials(names) {
@@ -768,7 +771,7 @@ var Windowizer = (function () {
 		$("usestyle").addEventListener("click", function () { call("useStyle", this.dataset.id); });
 		$("scopestyle").addEventListener("click", function () { setScope("style"); });
 		$("tohead").addEventListener("change", showSpandrel);
-		$("glassinset").addEventListener("input", showSilicone);
+		$("buttglazed").addEventListener("change", showSilicone);
 		$("restoreall").addEventListener("click", function () { call("restoreMissing", missingIds()); });
 		$("forgetall").addEventListener("click", function () { call("forgetMissing", missingIds()); });
 		$("scopeselected").addEventListener("click", function () { setScope("selected"); });
