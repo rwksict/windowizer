@@ -63,6 +63,21 @@ module PaneLayout
 	# and the sliver joins the pane before it.
 	SLIVER = 6.0
 
+	# The sliver limit in use: SLIVER, or almost nothing while building a
+	# window with "Run lines to the head" on (4.6), so patterns and level
+	# lines keep going and the slivers become spandrel panels.
+	def self.sliver
+		@sliver || SLIVER
+	end
+
+	def self.with_sliver(value)
+		old = @sliver
+		@sliver = value
+		yield
+	ensure
+		@sliver = old
+	end
+
 	BRACKETS = "use one [ ] group, around whole sizes, like 24\",[36\",72\"],24\" (or a count, like 3[*,24\"])"
 
 	# Parses a field. Returns [rule, nil], or [nil, "what's wrong"].
@@ -297,7 +312,7 @@ module PaneLayout
 	def self.leaves_room?(left, shares, maxes, mull)
 		parts = shares.sum + maxes
 		smallest = maxes > 0 ? left / parts : left * shares.min / parts
-		smallest - mull >= SLIVER
+		smallest - mull >= sliver
 	end
 
 	# The first k steps of a cycle repeated.
@@ -314,7 +329,7 @@ module PaneLayout
 		y = 0.0
 		loop do
 			y += steps[k % steps.length]
-			break if y > room - mull - SLIVER + 1e-6
+			break if y > room - mull - sliver + 1e-6
 			k += 1
 		end
 		k

@@ -82,6 +82,8 @@
 	#missing .item .what small { display: block; color: var(--muted); }
 	#missing button { padding: 2px 8px; font-size: 12px; }
 	#missing .all { display: flex; gap: 6px; justify-content: flex-end; margin-top: 4px; }
+	#spandrelrow { display: none; }
+	body.tohead #spandrelrow { display: grid; }
 	#scoperow { display: none; margin: -2px 0 8px; font-size: 12px; }
 	#scoperow.on { display: block; }
 	#scoperow .seg { display: flex; margin-top: 3px; }
@@ -156,6 +158,8 @@
 <div class="row check"><label for="makegroup" data-text="Make group"></label><input type="checkbox" id="makegroup"></div>
 <div class="row check"><label for="frontonly" data-text="Front side only"></label><input type="checkbox" id="frontonly"></div>
 <div class="row check"><label for="joincorners" data-text="Join corners"></label><input type="checkbox" id="joincorners"></div>
+<div class="row check"><label for="tohead" data-text="Run lines to the head"></label><input type="checkbox" id="tohead"></div>
+<div class="row" id="spandrelrow"><label for="spandrelmaterial" data-text="Spandrel material"></label><select id="spandrelmaterial"></select></div>
 
 <div class="buttons" id="stylebuttons">
 	<button type="button" id="stylecancel" data-text="Cancel"></button>
@@ -243,8 +247,8 @@ var Windowizer = (function () {
 			$(id).classList.toggle("mixed", !!mixed[id]);
 			$(id).placeholder = mixed[id] ? t("mixed") : "";
 		});
-		["makegroup", "frontonly", "joincorners"].forEach(function (id) { $(id).indeterminate = !!mixed[id]; });
-		["framematerial", "glassmaterial"].forEach(function (id) {
+		["makegroup", "frontonly", "joincorners", "tohead"].forEach(function (id) { $(id).indeterminate = !!mixed[id]; });
+		["framematerial", "glassmaterial", "spandrelmaterial"].forEach(function (id) {
 			if (!mixed[id]) return;
 			var select = $(id);
 			select.insertBefore(new Option(t("(mixed)"), ""), select.firstChild);
@@ -418,6 +422,9 @@ var Windowizer = (function () {
 		$("makegroup").checked = values.makegroup !== "No";
 		$("frontonly").checked = values.frontonly === "Yes";
 		$("joincorners").checked = values.joincorners !== "No";
+		$("tohead").checked = values.tohead === "Yes";
+		fillMaterials("spandrelmaterial", values.spandrelmaterial || "SpandrelColor");
+		showSpandrel();
 	}
 
 	// Same shape and strings as saved styles: id => string, "Yes"/"No".
@@ -429,6 +436,8 @@ var Windowizer = (function () {
 		values.makegroup = $("makegroup").checked ? "Yes" : "No";
 		values.frontonly = $("frontonly").checked ? "Yes" : "No";
 		values.joincorners = $("joincorners").checked ? "Yes" : "No";
+		values.tohead = $("tohead").checked ? "Yes" : "No";
+		values.spandrelmaterial = $("spandrelmaterial").value;
 		return values;
 	}
 
@@ -690,11 +699,16 @@ var Windowizer = (function () {
 
 	// Called when materials are added, removed or renamed while the dialog
 	// is open. Keeps each list's current choice.
+	function showSpandrel() {
+		document.body.classList.toggle("tohead", $("tohead").checked);
+	}
+
 	function setMaterials(names) {
-		var frame = $("framematerial").value, glass = $("glassmaterial").value;
+		var frame = $("framematerial").value, glass = $("glassmaterial").value, spandrel = $("spandrelmaterial").value;
 		materials = names || [];
 		fillMaterials("framematerial", frame);
 		fillMaterials("glassmaterial", glass);
+		fillMaterials("spandrelmaterial", spandrel);
 	}
 
 	function setStyles(list, selected) {
@@ -738,6 +752,7 @@ var Windowizer = (function () {
 		});
 		$("usestyle").addEventListener("click", function () { call("useStyle", this.dataset.id); });
 		$("scopestyle").addEventListener("click", function () { setScope("style"); });
+		$("tohead").addEventListener("change", showSpandrel);
 		$("restoreall").addEventListener("click", function () { call("restoreMissing", missingIds()); });
 		$("forgetall").addEventListener("click", function () { call("forgetMissing", missingIds()); });
 		$("scopeselected").addEventListener("click", function () { setScope("selected"); });

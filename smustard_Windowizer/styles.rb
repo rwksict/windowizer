@@ -102,7 +102,12 @@ module StyleStore
 		same_settings?(style.settings, WindowData.settings_from_values(values))
 	end
 
+	# Settings added after a window or style was saved read as these.
+	LATER_DEFAULTS = { "tohead" => "No", "spandrelmaterial" => "" }
+
 	def self.same_settings?(a, b)
+		a = LATER_DEFAULTS.merge(a)
+		b = LATER_DEFAULTS.merge(b)
 		keys = (a.keys | b.keys) - WindowData::CUT_KEYS
 		keys.all? do |k|
 			x = a[k]

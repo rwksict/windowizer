@@ -185,7 +185,7 @@ module Windowizer
 			"Library folder", "Change...", "Use default", "Open folder", "(default)",
 			"Same name in model and library", "Show both", "Show the model's", "Show the library's",
 			"Import and export", "Export model styles...", "Import into library...",
-			"Editing a library style.", "Changes go to", "Missing windows", "Restore", "Forget", "Restore all", "Forget all", "These windows were erased by hand. Restore puts their faces back.", "%{count} faces", "Window", "in %{name}", "Settings from the window that was here.", "Selected windows only", "Style %{name} (%{count} windows)", "Their styles (%{count} windows)", "mixed", "(mixed)", "Editing %{count} windows. Apply changes only the fields you change; fields marked mixed stay as they are.", "%{count} Windowizer 3 windows are left out.", "Saving changes your library file, which every model can use. Models that already use this style keep their own copy.", "It came from your library. Saving changes this model only; Update library shares the change.", "Update library", "Save to library", "%{count} styles in the library.",
+			"Editing a library style.", "Changes go to", "Run lines to the head", "Spandrel material", "Missing windows", "Restore", "Forget", "Restore all", "Forget all", "These windows were erased by hand. Restore puts their faces back.", "%{count} faces", "Window", "in %{name}", "Settings from the window that was here.", "Selected windows only", "Style %{name} (%{count} windows)", "Their styles (%{count} windows)", "mixed", "(mixed)", "Editing %{count} windows. Apply changes only the fields you change; fields marked mixed stay as they are.", "%{count} Windowizer 3 windows are left out.", "Saving changes your library file, which every model can use. Models that already use this style keep their own copy.", "It came from your library. Saving changes this model only; Update library shares the change.", "Update library", "Save to library", "%{count} styles in the library.",
 			"No library file yet. It's made when you add a style."
 		]
 
@@ -781,7 +781,8 @@ module Windowizer
 		def default_values
 			values_hash([@@vpanes, @@hpanes, @@framewidth, @@framethickness, @@frameinset,
 				@@framematerial, @@mullwidth, @@mullheight, @@glassinset, @@glassthickness,
-				@@glassmaterial, @@maxwallthickness, @@makegroup, @@frontonly, @@joincorners])
+				@@glassmaterial, @@maxwallthickness, @@makegroup, @@frontonly, @@joincorners]).merge(
+				"tohead" => "No", "spandrelmaterial" => "")
 		end
 
 
