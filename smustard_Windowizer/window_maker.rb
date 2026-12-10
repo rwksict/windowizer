@@ -146,10 +146,23 @@ class WindowMaker
 
 
 	# The style new or rebuilt windows will follow (an ID, or "" for none).
+	# A library style is copied into the model (adopt_library_style) once
+	# the operation has started, so the model carries it.
 	def use_style(style_id)
 		style = StyleStore.find(style_id, @model)
+		@copy_style = nil
+		unless style
+			style = Library.find(style_id)
+			@copy_style = style
+		end
 		@style_id = style ? style.id : ""
 		@style_name = style ? style.name : ""
+	end
+
+	def adopt_library_style
+		return unless @copy_style
+		StyleStore.write(@model, @copy_style) unless StyleStore.find(@copy_style.id, @model)
+		@copy_style = nil
 	end
 
 
@@ -249,6 +262,7 @@ class WindowMaker
 
 		@model.start_operation("Windowizer", true)
 		begin
+			adopt_library_style
 			# create_window erases and pushpulls geometry, so check each face
 			# is still there.
 			# Faces joined by soft edges (a curved wall) or at a corner make
@@ -513,14 +527,18 @@ class WindowMaker
 		# measured from the opening's outer edge, the frame face outline.
 		outer = @points.map { |p| p.transform(towcs) }
 		cols = PaneLayout.spans(@hrule, minx, maxx, outer.map(&:x).min, outer.map(&:x).max, @mullwidth.to_f)
-		rows = PaneLayout.spans(@vrule, miny, maxy, outer.map(&:y).min, outer.map(&:y).max, @mullheight.to_f)
-		@igpoints = []
-		rows.each do |y0, y1|
-			cols.each do |x0, x1|
-				pane = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-				@igpoints << pane.map { |px, py| Geom::Point3d.new(px, py, 0).transform(fromwcs) }
+		outer_h = outer.map(&:y).max - outer.map(&:y).min
+		vrule = @row_rule || PaneLayout.fixed(@vrule, outer_h, maxy - miny, @mullheight.to_f)
+		quads = sloped_panes(cols, vrule, flatpts, outer, minx, maxx)
+		quads ||= leveled_panes(cols, flatpts, outer, minx, maxx) if PaneLayout.leveled?(@vrule)
+		unless quads
+			rows = PaneLayout.spans(vrule, miny, maxy, outer.map(&:y).min, outer.map(&:y).max, @mullheight.to_f)
+			quads = []
+			rows.each do |y0, y1|
+				cols.each { |x0, x1| quads << [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }
 			end
 		end
+		@igpoints = quads.map { |pane| pane.map { |px, py| Geom::Point3d.new(px, py, 0).transform(fromwcs) } }
 
 		# Pane outlines flattened to the face plane, computed once (check_edge
 		# used to recompute them for every edge).
@@ -636,6 +654,7 @@ class WindowMaker
 		values = values.merge(old.select { |k, _| WindowData::CUT_KEYS.include?(k) })
 		return nil unless load_values(values)
 		use_style(style_id)
+		adopt_library_style
 
 		geo = WindowData.geometry_for(window)
 		@entities = window.entities
@@ -722,6 +741,90 @@ class WindowMaker
 
 	# Build a box per pane, intersect the boxes
 	# with the opening face, then delete the edges that aren't pane edges.
+	# Rows that follow a sloping head or sill (4.5.4). When the opening's
+	# top and bottom are each one straight line (a facet under a raked
+	# head, say), the rows are worked out at each column's two edges, so
+	# sizes from the sill run parallel to the sill, sizes from the head
+	# parallel to the head, and shares slope evenly between. Returns pane
+	# quads in face coordinates, or nil for level rows (a level head, an
+	# arch or gable, or a rule that gives different rows at each edge).
+	def sloped_panes(cols, rule, inner, outer, minx, maxx)
+		return nil if PaneLayout.leveled?(@vrule)
+		return nil unless straight_top_bottom?(inner, minx, maxx) && straight_top_bottom?(outer, minx, maxx)
+		a = extent_at(inner, minx)
+		b = extent_at(inner, maxx)
+		return nil unless a && b
+		return nil if (a[0] - b[0]).abs < 1e-3 && (a[1] - b[1]).abs < 1e-3
+		mull = @mullheight.to_f
+		rows_at = lambda do |x|
+			i = extent_at(inner, x)
+			o = extent_at(outer, x)
+			PaneLayout.spans(rule, i[0], i[1], o[0], o[1], mull)
+		end
+		quads = []
+		cols.each do |x0, x1|
+			r0 = rows_at.call(x0)
+			r1 = rows_at.call(x1)
+			return nil unless r0.length == r1.length
+			r0.zip(r1).each { |(a0, a1), (b0, b1)| quads << [[x0, a0], [x1, b0], [x1, b1], [x0, a1]] }
+		end
+		quads
+	end
+
+	# Rows with =* or <max under a sloping head (4.5.5): =* mullions and
+	# <max mullions stay level (parallel to the sill), the rest follow the
+	# head as in sloped_panes. The rule is worked out for the opening's
+	# short and tall ends (the whole run's, for a curved run: @row_heights)
+	# so it's the same on every facet. Returns quads, or nil for the level
+	# rows of a rectangle (spans gives the same thing).
+	def leveled_panes(cols, inner, outer, minx, maxx)
+		return nil unless straight_top_bottom?(inner, minx, maxx) && straight_top_bottom?(outer, minx, maxx)
+		ox = outer.map(&:x).minmax
+		heights = ox.map { |x| e = extent_at(outer, x); e[1] - e[0] }
+		return nil if @row_heights.nil? && (heights[0] - heights[1]).abs < 1e-3
+		short, tall = @row_heights || heights.minmax
+		mull = @mullheight.to_f
+		terms = PaneLayout.plan(@vrule, short, tall, mull)
+		quads = []
+		cols.each do |x0, x1|
+			at = [x0, x1].map { |x| [extent_at(inner, x), extent_at(outer, x)] }
+			k = at.map { |_i, o| PaneLayout.pitch_fits(terms, o[0], o[1], mull) }.min
+			r0, r1 = at.map { |i, o| PaneLayout.lines_spans(PaneLayout.plan_lines(terms, o[0], o[1], k), i[0], i[1], mull) }
+			return nil unless r0.length == r1.length
+			r0.zip(r1).each { |(a0, a1), (b0, b1)| quads << [[x0, a0], [x1, b0], [x1, b1], [x0, a1]] }
+		end
+		quads
+	end
+
+	# [bottom, top] of a flat polygon along the vertical line at x.
+	def extent_at(poly, x)
+		ys = []
+		poly.each_with_index do |p, i|
+			q = poly[(i + 1) % poly.length]
+			lo, hi = [p.x, q.x].minmax
+			next if x < lo - 1e-6 || x > hi + 1e-6
+			if (q.x - p.x).abs < 1e-9
+				ys << p.y << q.y
+			else
+				ys << p.y + (q.y - p.y) * (x - p.x) / (q.x - p.x)
+			end
+		end
+		ys.empty? ? nil : ys.minmax
+	end
+
+	# True when the polygon's top and bottom, between lo and hi, are each
+	# one straight line (checked at a few points inside).
+	def straight_top_bottom?(poly, lo, hi)
+		return false unless hi - lo > 1e-3
+		xs = [0.05, 0.3, 0.5, 0.7, 0.95].map { |t| lo + (hi - lo) * t }
+		es = xs.map { |x| extent_at(poly, x) }
+		return false if es.any?(&:nil?)
+		[0, 1].all? do |k|
+			slope = (es[-1][k] - es[0][k]) / (xs[-1] - xs[0])
+			es.each_with_index.all? { |e, j| (e[k] - (es[0][k] + slope * (xs[j] - xs[0]))).abs < 1e-3 }
+		end
+	end
+
 	def isolate_panes_by_intersection(subframeface, towcs, v2)
 	#	CREATE BOXES FOR INTERSECTING
 
