@@ -323,11 +323,46 @@ class WindowMaker
 		p.distance(closest) < SAME_POINT
 	end
 
+	# Adds the face on the outline. When the outline is a hole in a bigger
+	# face (a window drawn as a face inside the wall face), add_face can
+	# hand back the surrounding face instead of filling the hole, so the
+	# result is checked, and if it's wrong, the hole is filled with
+	# find_faces on the outline's edges, as redrawing an edge does.
 	def add_face_to(ents, pts, normal)
 		face = (ents.add_face(pts) rescue nil)
+		face = nil unless face && face.valid? && outline_face?(face, pts)
+		face ||= face_on_outline(ents, pts)
+		unless face
+			outline_edges(ents, pts).each do |e|
+				e.find_faces if e.valid?
+				face = face_on_outline(ents, pts)
+				break if face
+			end
+		end
 		return nil unless face
 		face.reverse! if face.normal.dot(normal) < 0
 		face
+	end
+
+	# The face's outer loop runs along the outline: every corner of the
+	# outline is a vertex, and every vertex is on the outline.
+	def outline_face?(face, pts)
+		verts = face.outer_loop.vertices.map(&:position)
+		pts.all? { |p| verts.any? { |v| v.distance(p) < SAME_POINT } } &&
+			verts.all? { |v| on_loop?(v, pts) }
+	end
+
+	# Edges lying on the outline, each within one side.
+	def outline_edges(ents, pts)
+		ents.grep(Sketchup::Edge).select do |e|
+			a = e.start.position
+			b = e.end.position
+			pts.each_index.any? { |k| q = pts[(k + 1) % pts.length]; on_segment?(a, pts[k], q) && on_segment?(b, pts[k], q) }
+		end
+	end
+
+	def face_on_outline(ents, pts)
+		outline_edges(ents, pts).flat_map(&:faces).uniq.find { |f| f.valid? && outline_face?(f, pts) }
 	end
 
 	# Seams of a curved run were soft; make them soft again.
