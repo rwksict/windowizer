@@ -630,6 +630,27 @@ class WindowMaker
 				e.end.position.distance_to_plane(plane) < 1e-3
 		end
 		@frame.entities.erase_entities(shared_edges) unless shared_edges.empty?
+		# Erasing an edge between two faces nested in another face can drop
+		# both faces (a SketchUp quirk), and an edge may not merge its
+		# faces. Either way an opening could end up with no face, or several,
+		# and wasn't pushed through. Give every opening exactly one face.
+		unless shared_edges.empty?
+			openings = frameface.loops.reject(&:outer?).map { |l| l.vertices.map(&:position) }
+			openings.each do |pts|
+				inside = @frame.entities.grep(Sketchup::Face).select do |f|
+					next false if f == frameface || !f.normal.parallel?(frameface.normal)
+					next false unless f.vertices[0].position.distance_to_plane(plane) < 1e-3
+					vs = f.outer_loop.vertices.map(&:position)
+					c = Geom::Point3d.new(vs.sum(&:x) / vs.length, vs.sum(&:y) / vs.length, vs.sum(&:z) / vs.length)
+					Geom.point_in_polygon_2D(c.transform(towcs), pts.map { |p| p.transform(towcs) }, false)
+				end
+				next if inside.length == 1
+				@frame.entities.erase_entities(inside) unless inside.empty?
+				loose = @frame.entities.grep(Sketchup::Edge).select { |e| e.faces.empty? }
+				@frame.entities.erase_entities(loose) unless loose.empty?
+				@frame.entities.add_face(pts)
+			end
+		end
 
 		frameface.loops.each do |loop|
 			if loop == frameface.outer_loop
