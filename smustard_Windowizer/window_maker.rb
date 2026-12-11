@@ -616,41 +616,16 @@ class WindowMaker
 			faces.each{|pane| @newpanes << pane.vertices.collect{|v| v.position.transform(v1)} }
 		end
 			
-		@subframe.explode
-
 		# Panes with a mullion of 0 between them (4.7) share an edge, which
-		# split their opening in the frame into faces that couldn't all be
-		# pushed through. Erase those edges: no mullion is drawn there, and
-		# the glass (worked out above) keeps its own panes.
-		plane = frameface.plane
-		shared_edges = @frame.entities.grep(Sketchup::Edge).select do |e|
-			e.faces.length == 2 && !e.faces.include?(frameface) &&
-				e.faces.all? { |f| f.normal.parallel?(frameface.normal) } &&
-				e.start.position.distance_to_plane(plane) < 1e-3 &&
-				e.end.position.distance_to_plane(plane) < 1e-3
-		end
-		@frame.entities.erase_entities(shared_edges) unless shared_edges.empty?
-		# Erasing an edge between two faces nested in another face can drop
-		# both faces (a SketchUp quirk), and an edge may not merge its
-		# faces. Either way an opening could end up with no face, or several,
-		# and wasn't pushed through. Give every opening exactly one face.
-		unless shared_edges.empty?
-			openings = frameface.loops.reject(&:outer?).map { |l| l.vertices.map(&:position) }
-			openings.each do |pts|
-				inside = @frame.entities.grep(Sketchup::Face).select do |f|
-					next false if f == frameface || !f.normal.parallel?(frameface.normal)
-					next false unless f.vertices[0].position.distance_to_plane(plane) < 1e-3
-					vs = f.outer_loop.vertices.map(&:position)
-					c = Geom::Point3d.new(vs.sum(&:x) / vs.length, vs.sum(&:y) / vs.length, vs.sum(&:z) / vs.length)
-					Geom.point_in_polygon_2D(c.transform(towcs), pts.map { |p| p.transform(towcs) }, false)
-				end
-				next if inside.length == 1
-				@frame.entities.erase_entities(inside) unless inside.empty?
-				loose = @frame.entities.grep(Sketchup::Edge).select { |e| e.faces.empty? }
-				@frame.entities.erase_entities(loose) unless loose.empty?
-				@frame.entities.add_face(pts)
-			end
-		end
+		# split their opening in the frame into several faces, and only one
+		# of them was pushed through. Erase those edges while the panes are
+		# still in their own group (in the frame, nested in the frame face,
+		# SketchUp can drop both faces instead of merging them). No mullion
+		# is drawn there; the glass (worked out above) keeps its own panes.
+		shared_edges = @subframe.entities.grep(Sketchup::Edge).select { |e| e.faces.length == 2 }
+		@subframe.entities.erase_entities(shared_edges) unless shared_edges.empty?
+
+		@subframe.explode
 
 		frameface.loops.each do |loop|
 			if loop == frameface.outer_loop
