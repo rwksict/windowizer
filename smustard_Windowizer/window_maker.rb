@@ -609,7 +609,7 @@ class WindowMaker
 
 		if ssg
 			edge_widths ||= Array.new(pts2.length, @framewidth.to_f)
-			@newpanes, @pane_centers = butt_glass(pts2, edge_widths, shared, towcs, to_front)
+			@newpanes, @pane_centers = butt_glass(pts2, edge_widths, shared, towcs, to_front, @points)
 		elsif @glassinset != 0
 			v1.length = @glassinset
 
@@ -953,11 +953,17 @@ class WindowMaker
 	# outer edge), or at a seam of a curved or corner window to half a
 	# joint short of the seam. Edges along a mullion grow to half a joint
 	# short of its centerline (to the centerline with Silicone joints off).
+	# Each grown pane is clipped to the window's outline (outer): where
+	# two of a pane's edges meet at a sharp angle (a level line running
+	# into a sloping head), growing them can shoot a long spike past it.
 	# Returns [pane point lists, [x, y] of each pane's center before
 	# growing, flattened] (the centers are for spandrel checks).
-	def butt_glass(outline, edge_widths, shared, towcs, to_front)
+	def butt_glass(outline, edge_widths, shared, towcs, to_front, outer)
 		joint = @siliconejoints ? SSG_JOINT : 0.0
 		flat_outline = outline.map { |p| p.transform(towcs) }
+		fromwcs = towcs.inverse
+		clip = outer.map { |p| p.transform(towcs) }.map { |p| [p.x.to_f, p.y.to_f] }
+		clip = nil unless convex_2d?(clip)
 		normal = @axes[2]
 		panes = []
 		centers = []
@@ -976,10 +982,68 @@ class WindowMaker
 					-(((vertical ? @mullwidth : @mullheight).to_f - joint) / 2.0)
 				end
 			end
-			panes << Helpers.offset_edges(pts, widths, normal).map { |p| p.offset(to_front) }
+			grown = Helpers.offset_edges(pts, widths, normal)
+			if clip
+				z = flat[0].z
+				poly = clip_convex_2d(grown.map { |p| q = p.transform(towcs); [q.x.to_f, q.y.to_f] }, clip)
+				next if poly.length < 3
+				grown = poly.map { |x, y| Geom::Point3d.new(x, y, z).transform(fromwcs) }
+			end
+			panes << grown.map { |p| p.offset(to_front) }
 			centers << [flat.sum(&:x) / flat.length, flat.sum(&:y) / flat.length]
 		end
 		[panes, centers]
+	end
+
+	# True when a flat polygon ([x, y] pairs) is convex.
+	def convex_2d?(poly)
+		n = poly.length
+		return false if n < 3
+		sign = 0
+		poly.each_index do |i|
+			a, b, c = poly[i], poly[(i + 1) % n], poly[(i + 2) % n]
+			cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+			next if cross.abs < 1e-9
+			s = cross > 0 ? 1 : -1
+			return false if sign != 0 && s != sign
+			sign = s
+		end
+		sign != 0
+	end
+
+	# A flat polygon clipped to a convex one (Sutherland-Hodgman); both are
+	# [x, y] pairs, either way around.
+	def clip_convex_2d(subject, clip)
+		area = 0.0
+		clip.each_index { |i| a, b = clip[i], clip[(i + 1) % clip.length]; area += a[0] * b[1] - b[0] * a[1] }
+		dir = area > 0 ? 1.0 : -1.0
+		inside = lambda { |p, a, b| dir * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) >= -1e-6 }
+		cross = lambda do |p, q, a, b|
+			d1 = [q[0] - p[0], q[1] - p[1]]
+			d2 = [b[0] - a[0], b[1] - a[1]]
+			den = d1[0] * d2[1] - d1[1] * d2[0]
+			return q if den.abs < 1e-12
+			t = ((a[0] - p[0]) * d2[1] - (a[1] - p[1]) * d2[0]) / den
+			[p[0] + t * d1[0], p[1] + t * d1[1]]
+		end
+		out = subject
+		clip.each_index do |i|
+			a, b = clip[i], clip[(i + 1) % clip.length]
+			input = out
+			out = []
+			input.each_index do |j|
+				cur = input[j]
+				prev = input[j - 1]
+				if inside.call(cur, a, b)
+					out << cross.call(prev, cur, a, b) unless inside.call(prev, a, b)
+					out << cur
+				elsif inside.call(prev, a, b)
+					out << cross.call(prev, cur, a, b)
+				end
+			end
+			break if out.empty?
+		end
+		out.each_with_object([]) { |p, acc| acc << p unless acc.any? { |o| (o[0] - p[0]).abs < 1e-6 && (o[1] - p[1]).abs < 1e-6 } }
 	end
 
 	# Index of the outline edge (flattened points) that the segment a-b
