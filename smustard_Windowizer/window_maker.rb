@@ -194,6 +194,16 @@ class WindowMaker
 		if lengths["maxwallthickness"] && lengths["maxwallthickness"] <= 0
 			errors << "#{LABELS["maxwallthickness"]} must be more than zero"
 		end
+		# Butt glazing (4.7): the glass at the front with the whole frame
+		# behind it. The glass inset is ignored.
+		if @values["buttglazed"] == "Yes"
+			if lengths["framewidth"] && lengths["framewidth"] <= 0
+				errors << "#{LABELS["framewidth"]} must be more than zero for butt glazing"
+			end
+			if lengths["glassthickness"] && lengths["glassthickness"] <= 0
+				errors << "#{LABELS["glassthickness"]} must be more than zero for butt glazing"
+			end
+		end
 
 		unless errors.empty?
 			UI.messagebox("Please fix these values:\n\n" + errors.join("\n"))
@@ -224,6 +234,11 @@ class WindowMaker
 		# way up, and panes under SLIVER of glass become spandrel panels.
 		@tohead = @values["tohead"] == "Yes"
 		@spandrelmaterial = @values["spandrelmaterial"]
+		# Silicone joints (4.7, butt glazing only): 1/4" joints between the
+		# panes, over the mullions.
+		@siliconejoints = @values["siliconejoints"] != "No"
+		@buttglazed = @values["buttglazed"] == "Yes"
+		@glassinset = 0.to_l if @buttglazed
 
 		true
 	end
@@ -367,12 +382,12 @@ class WindowMaker
 						face.pushpull(-dist)
 						cut = { "mode" => "through", "depth" => dist.to_f }
 					else
-						face.pushpull(-(@framethickness+@frameinset))
-						cut = { "mode" => "open", "depth" => (@framethickness+@frameinset).to_f }
+						face.pushpull(-(window_depth+@frameinset))
+						cut = { "mode" => "open", "depth" => (window_depth+@frameinset).to_f }
 						rpt,rv1 = raytest_local(vpt,v1)
 						if rpt && rv1
 							rv1.each do |rventity|
-								if (vpt.distance(rpt) <= (@framethickness+@frameinset) && rventity.is_a?(Sketchup::Face))
+								if (vpt.distance(rpt) <= (window_depth+@frameinset) && rventity.is_a?(Sketchup::Face))
 									rventity.erase!
 									break
 								end
@@ -381,8 +396,8 @@ class WindowMaker
 					end
 				else
 #					puts "no intersected geometry\nrpt: #{rpt}\trv1: #{rv1}"
-					face.pushpull(-(@framethickness+@frameinset))
-					cut = { "mode" => "open", "depth" => (@framethickness+@frameinset).to_f }
+					face.pushpull(-(window_depth+@frameinset))
+					cut = { "mode" => "open", "depth" => (window_depth+@frameinset).to_f }
 					rpt,rv1 = raytest_local(vpt,v1)
 					if rpt && rv1
 						rv1.each do |rventity|
@@ -502,19 +517,58 @@ class WindowMaker
 			v2 = v1.reverse
 			v2.length = 4
 		end
+		# Butt glazing (4.7): the glass face stays where the frame face
+		# would be, and the whole frame (its full thickness) moves back
+		# behind the glass.
+		ssg = butt_glazed?
+		depth = @framethickness
+		if ssg
+			front_points = @points.map { |p| Geom::Point3d.new(p.x, p.y, p.z) }
+			to_back = Geom::Vector3d.new(v1.x, v1.y, v1.z)
+			to_back.length = @glassthickness
+			to_front = to_back.reverse
+			@points = @points.map { |p| p.offset(to_back) }
+		end
+
 		frameface = @frame.entities.add_face(@points)
 
 		# CREATE FRAME THICKNESS
 
-		frameface.pushpull(-@framethickness) if (@frontonly == "No")# && bounded)
+		# Glass fins (4.7 preview): butt glazed with a mullion height of 0
+		# has no head, sill or horizontal framing, only jambs and vertical
+		# mullions. The frame is pushed piece by piece after the panes are
+		# cut out (see below), not as one slab.
+		fins = ssg && @mullheight.to_f.abs < 1e-6
+		frame_normal = frameface.normal
+		frame_plane = frameface.plane
+
+		frameface.pushpull(-depth) if (@frontonly == "No" && !fins)# && bounded)
 
 		# CREATE SUBFRAME FOR PANE TESTING
 
 		towcs = (fromwcs = Geom::Transformation.axes(vpt,@axes[0],@axes[1],@axes[2])).inverse
 
 		@subframe = @frame.entities.add_group
-		if shared
+		edge_widths = nil
+		if fins
+			# Only edges that run straight up get a frame (or half a mullion
+			# at a seam); head, sill and sloped edges get none.
+			flat_points = @points.map { |p| p.transform(towcs) }
+			widths = @points.each_index.map do |i|
+				a = flat_points[i]
+				b = flat_points[(i + 1) % @points.length]
+				upright = (b.x - a.x).abs <= 1e-3 * [(b.y - a.y).abs, 1e-9].max
+				if shared && shared[i]
+					@mullwidth / 2.0
+				else
+					upright ? @framewidth.to_f : 0.0
+				end
+			end
+			edge_widths = widths
+			pts2 = Helpers.offset_edges(@points, widths, v1.reverse)
+		elsif shared
 			widths = shared.map { |s| s ? @mullwidth / 2.0 : @framewidth.to_f }
+			edge_widths = widths
 			pts2 = widths.any? { |w| w > 0 } ? Helpers.offset_edges(@points, widths, v1.reverse) : @points
 		elsif @framewidth > 0
 			pts2 = Helpers.offset_points(@points, -@framewidth)
@@ -563,8 +617,9 @@ class WindowMaker
 			end
 		end
 		quads = quads.map { |q| q.each_with_object([]) { |pt, out| out << pt unless out.any? { |o| (o[0] - pt[0]).abs < 1e-4 && (o[1] - pt[1]).abs < 1e-4 } } }.select { |q| q.length >= 3 }
-		# Slivers become spandrel panels (Run lines to the head).
-		@spandrels = @tohead ? quads.select { |q| sliver_pane?(q) } : []
+		# Slivers become spandrel panels (Run lines to the head), except when
+		# butt glazed, where every pane is glass whatever its shape or size.
+		@spandrels = (@tohead && !butt_glazed?) ? quads.select { |q| sliver_pane?(q) } : []
 		@igpoints = quads.map { |pane| pane.map { |px, py| Geom::Point3d.new(px, py, 0).transform(fromwcs) } }
 
 		# Pane outlines flattened to the face plane, computed once (check_edge
@@ -574,23 +629,61 @@ class WindowMaker
 		isolate_panes_by_intersection(subframeface, towcs, v2)
 
 		@newpanes = []
+		@pane_centers = nil
 
-		if @glassinset != 0
+		if ssg
+			edge_widths ||= Array.new(pts2.length, @framewidth.to_f)
+			@newpanes, @pane_centers = butt_glass(pts2, edge_widths, shared, towcs, to_front, @points)
+		elsif @glassinset != 0
 			v1.length = @glassinset
 
 			faces = @subframe.entities.grep(Sketchup::Face)
 			faces.each{|pane| @newpanes << pane.vertices.collect{|v| v.position.transform(v1)} }
 		end
 			
+		# Panes with a mullion of 0 between them (4.7) share an edge, which
+		# split their opening in the frame into several faces, and only one
+		# of them was pushed through. Erase those edges while the panes are
+		# still in their own group (in the frame, nested in the frame face,
+		# SketchUp can drop both faces instead of merging them). No mullion
+		# is drawn there; the glass (worked out above) keeps its own panes.
+		shared_edges = @subframe.entities.grep(Sketchup::Edge).select { |e| e.faces.length == 2 }
+		@subframe.entities.erase_entities(shared_edges) unless shared_edges.empty?
+
+		# Glass fins: the openings, flattened, to tell them from the frame
+		# pieces once they are exploded into the frame.
+		openings = fins ? @subframe.entities.grep(Sketchup::Face).map { |f| f.outer_loop.vertices.map { |v| v.position.transform(towcs) } } : nil
+
 		@subframe.explode
 
-		frameface.loops.each do |loop|
+		if fins
+			# The openings reach the head and sill, so they cut the frame face
+			# into separate jambs and mullions. Erase the openings and push
+			# each piece back on its own.
+			in_plane = @frame.entities.grep(Sketchup::Face).select do |f|
+				f.normal.parallel?(frame_normal) && f.vertices.all? { |v| v.position.distance_to_plane(frame_plane) < 1e-3 }
+			end
+			opening_faces, pieces = in_plane.partition do |f|
+				flat = f.vertices.map { |v| v.position.transform(towcs) }
+				openings.any? { |poly| flat.all? { |pt| Geom.point_in_polygon_2D(pt, poly, true) } }
+			end
+			@frame.entities.erase_entities(opening_faces) unless opening_faces.empty?
+			loose = @frame.entities.grep(Sketchup::Edge).select { |e| e.faces.empty? }
+			@frame.entities.erase_entities(loose) unless loose.empty?
+			if @frontonly == "No"
+				# Back into the wall, whichever way each piece faces.
+				pieces.each { |f| f.pushpull(f.normal.samedirection?(frame_normal) ? -depth : depth) if f.valid? }
+			end
+			frameface = pieces.find(&:valid?) || @frame.entities.grep(Sketchup::Face).first
+		end
+
+		(fins ? [] : frameface.loops).each do |loop|
 			if loop == frameface.outer_loop
 				loop.edges.each do |edge|
 					edge.faces.each do |face|
 						next if face == frameface
 						if @frontonly == "No"
-							face.pushpull(-@framethickness) if face.normal.parallel?(frameface.normal)
+							face.pushpull(-depth) if face.normal.parallel?(frameface.normal)
 						else
 							if @glassinset > 0
 								face.pushpull(-@glassinset) if face.normal.parallel?(frameface.normal)
@@ -602,15 +695,15 @@ class WindowMaker
 				loop.edges[0].faces.each do |face|
 					next if face == frameface
 					if @frontonly == "No"
-						face.pushpull(-@framethickness)
-					else
+						face.pushpull(-depth)
+					elsif !ssg
 						face.pushpull(-@glassinset)
 					end
 				end
 			end
 		end
 
-		if @frontonly == "Yes"
+		if @frontonly == "Yes" && !fins
 			# Erasing while looping over the live collection can skip faces.
 			@frame.entities.grep(Sketchup::Face).each do |ent|
 				next unless ent.valid?
@@ -622,15 +715,36 @@ class WindowMaker
 		v1.length = @glassthickness if @glassthickness != 0
 
 		spandrel = @spandrels.empty? ? nil : ensure_material(@spandrelmaterial, :spandrel)
-		@newpanes.each do |pane|
+		# Butt glazing: the glass is one face at the front (both sides
+		# glass), and with Silicone joints the gaps between the panes are
+		# filled with a silicone face. The outline face goes in first so the
+		# panes split it, leaving the joints.
+		fronts = []
+		joints = nil
+		if ssg
+			glass = ensure_material(@glassmaterial, :glass)
+			joints = (@siliconejoints && !@newpanes.empty?) ? @panes.entities.add_face(front_points) : nil
+		end
+		@newpanes.each_with_index do |pane, i|
 			front = @panes.entities.add_face(pane)
 			back = nil
-			(back = @panes.entities.add_face(pane.collect{|p| p.transform(v1)})).reverse! unless (@glassthickness == 0 || @frontonly == "Yes")
+			if ssg
+				next unless front
+				fronts << front
+				front.material = glass
+				front.back_material = glass
+			else
+				(back = @panes.entities.add_face(pane.collect{|p| p.transform(v1)})).reverse! unless (@glassthickness == 0 || @frontonly == "Yes")
+			end
 			next unless spandrel && front
 			# A pane inside a spandrel quad (Run lines to the head) is a panel.
-			flat = pane.map { |p| p.transform(towcs) }
-			cx = flat.sum(&:x) / flat.length
-			cy = flat.sum(&:y) / flat.length
+			if @pane_centers
+				cx, cy = @pane_centers[i]
+			else
+				flat = pane.map { |p| p.transform(towcs) }
+				cx = flat.sum(&:x) / flat.length
+				cy = flat.sum(&:y) / flat.length
+			end
 			if @spandrels.any? { |q| inside_quad?(q, cx, cy) }
 				front.material = spandrel
 				front.back_material = spandrel
@@ -638,6 +752,15 @@ class WindowMaker
 					back.material = spandrel
 					back.back_material = spandrel
 				end
+			end
+		end
+
+		if joints
+			silicone = ensure_material(nil, :silicone)
+			@panes.entities.grep(Sketchup::Face).each do |f|
+				next if fronts.include?(f)
+				f.material = silicone
+				f.back_material = silicone
 			end
 		end
 
@@ -740,7 +863,8 @@ class WindowMaker
 	DEFAULT_MATERIALS = {
 		:frame => { :name => "FrameColor", :color => [90, 90, 90], :alpha => 1.0 },
 		:glass => { :name => "GlassColor", :color => [150, 195, 215], :alpha => 0.35 },
-		:spandrel => { :name => "SpandrelColor", :color => [70, 72, 78], :alpha => 1.0 }
+		:spandrel => { :name => "SpandrelColor", :color => [70, 72, 78], :alpha => 1.0 },
+		:silicone => { :name => "SiliconeColor", :color => [30, 30, 32], :alpha => 1.0 }
 	}
 
 	# Returns the named material, creating it if the model doesn't have it.
@@ -853,6 +977,144 @@ class WindowMaker
 	# Least glass kept with Run lines to the head on: lines go right up,
 	# short of making a pane too thin to draw.
 	TOHEAD_SLIVER = 0.25
+
+	# ---- Butt glazing (4.7) ------------------------------------------------
+
+	# Width of the silicone joints between butt-glazed panes: 1/4" (6 mm).
+	SSG_JOINT = 0.25
+	# True when Butt glazed is on: 2-sided structural silicone glazing,
+	# with the glass at the front and the head, sill, jambs and mullions
+	# all behind it. (A glass inset of 0 without it still leaves the panes
+	# open, as before 4.7.)
+	def butt_glazed?
+		@buttglazed ? true : false
+	end
+
+	# How deep the window goes into the wall from its front: the frame
+	# thickness, plus the glass in front of it when butt glazed.
+	def window_depth
+		butt_glazed? ? @framethickness + @glassthickness : @framethickness
+	end
+
+	# The butt-glazed glass: each pane hole of the subframe grown out over
+	# the frame and mullions, then moved forward to the front of the glass.
+	# Edges on the subframe outline grow by that edge's frame width (to the
+	# outer edge), or at a seam of a curved or corner window to half a
+	# joint short of the seam. Edges along a mullion grow to half a joint
+	# short of its centerline (to the centerline with Silicone joints off).
+	# Each grown pane is clipped to the window's outline (outer): where
+	# two of a pane's edges meet at a sharp angle (a level line running
+	# into a sloping head), growing them can shoot a long spike past it.
+	# Returns [pane point lists, [x, y] of each pane's center before
+	# growing, flattened] (the centers are for spandrel checks).
+	def butt_glass(outline, edge_widths, shared, towcs, to_front, outer)
+		joint = @siliconejoints ? SSG_JOINT : 0.0
+		flat_outline = outline.map { |p| p.transform(towcs) }
+		fromwcs = towcs.inverse
+		clip = outer.map { |p| p.transform(towcs) }.map { |p| [p.x.to_f, p.y.to_f] }
+		clip = nil unless convex_2d?(clip)
+		normal = @axes[2]
+		panes = []
+		centers = []
+		@subframe.entities.grep(Sketchup::Face).each do |face|
+			pts = face.outer_loop.vertices.map(&:position)
+			flat = pts.map { |p| p.transform(towcs) }
+			widths = pts.each_index.map do |i|
+				a = flat[i]
+				b = flat[(i + 1) % pts.length]
+				k = outline_edge(flat_outline, a, b)
+				if k
+					seam = shared && shared[k]
+					-(edge_widths[k].to_f - (seam ? joint / 2.0 : 0.0))
+				else
+					vertical = (b.x - a.x).abs < (b.y - a.y).abs
+					-(((vertical ? @mullwidth : @mullheight).to_f - joint) / 2.0)
+				end
+			end
+			grown = Helpers.offset_edges(pts, widths, normal)
+			if clip
+				z = flat[0].z
+				poly = clip_convex_2d(grown.map { |p| q = p.transform(towcs); [q.x.to_f, q.y.to_f] }, clip)
+				next if poly.length < 3
+				grown = poly.map { |x, y| Geom::Point3d.new(x, y, z).transform(fromwcs) }
+			end
+			panes << grown.map { |p| p.offset(to_front) }
+			centers << [flat.sum(&:x) / flat.length, flat.sum(&:y) / flat.length]
+		end
+		[panes, centers]
+	end
+
+	# True when a flat polygon ([x, y] pairs) is convex.
+	def convex_2d?(poly)
+		n = poly.length
+		return false if n < 3
+		sign = 0
+		poly.each_index do |i|
+			a, b, c = poly[i], poly[(i + 1) % n], poly[(i + 2) % n]
+			cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+			next if cross.abs < 1e-9
+			s = cross > 0 ? 1 : -1
+			return false if sign != 0 && s != sign
+			sign = s
+		end
+		sign != 0
+	end
+
+	# A flat polygon clipped to a convex one (Sutherland-Hodgman); both are
+	# [x, y] pairs, either way around.
+	def clip_convex_2d(subject, clip)
+		area = 0.0
+		clip.each_index { |i| a, b = clip[i], clip[(i + 1) % clip.length]; area += a[0] * b[1] - b[0] * a[1] }
+		dir = area > 0 ? 1.0 : -1.0
+		inside = lambda { |p, a, b| dir * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) >= -1e-6 }
+		cross = lambda do |p, q, a, b|
+			d1 = [q[0] - p[0], q[1] - p[1]]
+			d2 = [b[0] - a[0], b[1] - a[1]]
+			den = d1[0] * d2[1] - d1[1] * d2[0]
+			return q if den.abs < 1e-12
+			t = ((a[0] - p[0]) * d2[1] - (a[1] - p[1]) * d2[0]) / den
+			[p[0] + t * d1[0], p[1] + t * d1[1]]
+		end
+		out = subject
+		clip.each_index do |i|
+			a, b = clip[i], clip[(i + 1) % clip.length]
+			input = out
+			out = []
+			input.each_index do |j|
+				cur = input[j]
+				prev = input[j - 1]
+				if inside.call(cur, a, b)
+					out << cross.call(prev, cur, a, b) unless inside.call(prev, a, b)
+					out << cur
+				elsif inside.call(prev, a, b)
+					out << cross.call(prev, cur, a, b)
+				end
+			end
+			break if out.empty?
+		end
+		out.each_with_object([]) { |p, acc| acc << p unless acc.any? { |o| (o[0] - p[0]).abs < 1e-6 && (o[1] - p[1]).abs < 1e-6 } }
+	end
+
+	# Index of the outline edge (flattened points) that the segment a-b
+	# lies along, or nil.
+	def outline_edge(poly, a, b)
+		poly.each_index do |k|
+			p = poly[k]
+			q = poly[(k + 1) % poly.length]
+			return k if on_segment_2d?(a, p, q) && on_segment_2d?(b, p, q)
+		end
+		nil
+	end
+
+	def on_segment_2d?(pt, p, q, tol = 1e-3)
+		dx = q.x - p.x
+		dy = q.y - p.y
+		len = Math.hypot(dx, dy)
+		return false if len < 1e-9
+		t = ((pt.x - p.x) * dx + (pt.y - p.y) * dy) / (len * len)
+		return false if t < -tol / len || t > 1 + tol / len
+		Math.hypot(pt.x - (p.x + t * dx), pt.y - (p.y + t * dy)) < tol
+	end
 
 	# Glass edges [bottom, top, bottom, top, ...] between centerlines, each
 	# held inside the opening, so lines past the head make empty panes
