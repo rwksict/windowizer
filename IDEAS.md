@@ -45,3 +45,14 @@ Related to multi-edit and the New/Edit scope switch.
 - **Idea (Dec 10, Rick):** a horizontal glass mullion at some joints but
   not every one. Needs a way to say which row joints get a mullion (for
   example a per-joint mark in the Vertical panes field).
+
+### Level joints all the way across in glass fin walls (preview follow-up)
+
+- **Today (4.7 preview):** with Butt glazed and a mullion height of 0,
+  a level joint under a sloping head either runs to the head and then
+  slopes up to meet the side (Run lines to the head on), or stops well
+  short at the 6" sliver limit (off).
+- **Idea (Dec 10, Rick):** when the mullion height is 0, drop the sliver
+  limit so a level joint stops only where staying level would actually hit
+  the head, whatever the checkbox says (or grey out Run lines to the head
+  then).
