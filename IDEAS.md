@@ -33,3 +33,15 @@ Related to multi-edit and the New/Edit scope switch.
   panes get their own material (spandrel) instead of glass, and whether the
   same option applies to the last pane of a plain `[ ]` pattern on a level
   head (which merges a sliver into the pane before today).
+
+## Later
+
+### Occasional horizontal glass mullions (butt glazing)
+
+- **Today (4.7):** with Butt glazed, a mullion height of 0 draws no
+  horizontal mullions, so every row meets at a silicone joint with nothing
+  behind it; a frame material like GlassColor makes the verticals read as
+  glass mullions (fins).
+- **Idea (Dec 10, Rick):** a horizontal glass mullion at some joints but
+  not every one. Needs a way to say which row joints get a mullion (for
+  example a per-joint mark in the Vertical panes field).
