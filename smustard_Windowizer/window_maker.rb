@@ -593,8 +593,9 @@ class WindowMaker
 			end
 		end
 		quads = quads.map { |q| q.each_with_object([]) { |pt, out| out << pt unless out.any? { |o| (o[0] - pt[0]).abs < 1e-4 && (o[1] - pt[1]).abs < 1e-4 } } }.select { |q| q.length >= 3 }
-		# Slivers become spandrel panels (Run lines to the head).
-		@spandrels = @tohead ? quads.select { |q| sliver_pane?(q) } : []
+		# Slivers become spandrel panels (Run lines to the head), except when
+		# butt glazed, where every pane is glass whatever its shape or size.
+		@spandrels = (@tohead && !butt_glazed?) ? quads.select { |q| sliver_pane?(q) } : []
 		@igpoints = quads.map { |pane| pane.map { |px, py| Geom::Point3d.new(px, py, 0).transform(fromwcs) } }
 
 		# Pane outlines flattened to the face plane, computed once (check_edge
