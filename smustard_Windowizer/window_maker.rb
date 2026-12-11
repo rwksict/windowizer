@@ -534,7 +534,15 @@ class WindowMaker
 
 		# CREATE FRAME THICKNESS
 
-		frameface.pushpull(-depth) if (@frontonly == "No")# && bounded)
+		# Glass fins (4.7 preview): butt glazed with a mullion height of 0
+		# has no head, sill or horizontal framing, only jambs and vertical
+		# mullions. The frame is pushed piece by piece after the panes are
+		# cut out (see below), not as one slab.
+		fins = ssg && @mullheight.to_f.abs < 1e-6
+		frame_normal = frameface.normal
+		frame_plane = frameface.plane
+
+		frameface.pushpull(-depth) if (@frontonly == "No" && !fins)# && bounded)
 
 		# CREATE SUBFRAME FOR PANE TESTING
 
@@ -542,7 +550,23 @@ class WindowMaker
 
 		@subframe = @frame.entities.add_group
 		edge_widths = nil
-		if shared
+		if fins
+			# Only edges that run straight up get a frame (or half a mullion
+			# at a seam); head, sill and sloped edges get none.
+			flat_points = @points.map { |p| p.transform(towcs) }
+			widths = @points.each_index.map do |i|
+				a = flat_points[i]
+				b = flat_points[(i + 1) % @points.length]
+				upright = (b.x - a.x).abs <= 1e-3 * [(b.y - a.y).abs, 1e-9].max
+				if shared && shared[i]
+					@mullwidth / 2.0
+				else
+					upright ? @framewidth.to_f : 0.0
+				end
+			end
+			edge_widths = widths
+			pts2 = Helpers.offset_edges(@points, widths, v1.reverse)
+		elsif shared
 			widths = shared.map { |s| s ? @mullwidth / 2.0 : @framewidth.to_f }
 			edge_widths = widths
 			pts2 = widths.any? { |w| w > 0 } ? Helpers.offset_edges(@points, widths, v1.reverse) : @points
@@ -626,9 +650,34 @@ class WindowMaker
 		shared_edges = @subframe.entities.grep(Sketchup::Edge).select { |e| e.faces.length == 2 }
 		@subframe.entities.erase_entities(shared_edges) unless shared_edges.empty?
 
+		# Glass fins: the openings, flattened, to tell them from the frame
+		# pieces once they are exploded into the frame.
+		openings = fins ? @subframe.entities.grep(Sketchup::Face).map { |f| f.outer_loop.vertices.map { |v| v.position.transform(towcs) } } : nil
+
 		@subframe.explode
 
-		frameface.loops.each do |loop|
+		if fins
+			# The openings reach the head and sill, so they cut the frame face
+			# into separate jambs and mullions. Erase the openings and push
+			# each piece back on its own.
+			in_plane = @frame.entities.grep(Sketchup::Face).select do |f|
+				f.normal.parallel?(frame_normal) && f.vertices.all? { |v| v.position.distance_to_plane(frame_plane) < 1e-3 }
+			end
+			opening_faces, pieces = in_plane.partition do |f|
+				flat = f.vertices.map { |v| v.position.transform(towcs) }
+				openings.any? { |poly| flat.all? { |pt| Geom.point_in_polygon_2D(pt, poly, true) } }
+			end
+			@frame.entities.erase_entities(opening_faces) unless opening_faces.empty?
+			loose = @frame.entities.grep(Sketchup::Edge).select { |e| e.faces.empty? }
+			@frame.entities.erase_entities(loose) unless loose.empty?
+			if @frontonly == "No"
+				# Back into the wall, whichever way each piece faces.
+				pieces.each { |f| f.pushpull(f.normal.samedirection?(frame_normal) ? -depth : depth) if f.valid? }
+			end
+			frameface = pieces.find(&:valid?) || @frame.entities.grep(Sketchup::Face).first
+		end
+
+		(fins ? [] : frameface.loops).each do |loop|
 			if loop == frameface.outer_loop
 				loop.edges.each do |edge|
 					edge.faces.each do |face|
@@ -654,7 +703,7 @@ class WindowMaker
 			end
 		end
 
-		if @frontonly == "Yes"
+		if @frontonly == "Yes" && !fins
 			# Erasing while looping over the live collection can skip faces.
 			@frame.entities.grep(Sketchup::Face).each do |ent|
 				next unless ent.valid?

@@ -241,7 +241,10 @@ module Windowizer
 			default) leaves a 1/4" (6 mm) silicone joint between the panes,
 			over the mullions; off, the panes meet edge to edge. The frame
 			width and glass thickness can't be 0 there, and every pane is
-			glass (no spandrel panels).
+			glass (no spandrel panels). Preview (work in progress, use at
+			your own risk): Butt glazed with a mullion height of 0 makes a
+			glass fin wall, with no head, sill or horizontal framing, only
+			jambs and vertical mullions.
 			Max wall thickness: walls thinner than this are cut through.
 			Front side only: build only the outer half (no cut through).
 			Join corners: selected faces that meet at a corner make one
